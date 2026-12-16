@@ -95,7 +95,7 @@ public static class FriendTasks
         var self = Row((await Call("user.get")).Data); var owner = Id(self.Get("uid"));
         if (owner != expectedUid) throw new InvalidDataException("当前会话与配置 UID 不符，停止");
         var config = spec.Kind == TaskKind.Wolves ? null : ParseRules((await Call("sys.get_config")).Data);
-        var spies = spec.Kind == TaskKind.Workers ? new HashSet<string>() : Array(self.Get("visit_fids")).Select(Id).Where(x => x.Length > 0 && x != owner).ToHashSet();
+        var spies = spec.Kind == TaskKind.Workers ? new HashSet<string>() : Data.Array(self.Get("visit_fids")).Select(Id).Where(x => x.Length > 0 && x != owner).ToHashSet();
         long funds = 0, slots = 0, limit = 0; HashSet<string> roster = [];
         if (config != null)
         {
@@ -109,7 +109,7 @@ public static class FriendTasks
         }
         if (slots == 0 && spies.Count == 0) return new(0, 0, 0, 0);
         var payload = (await Call("user.get_friends", Obj(("uid", owner)))).Data;
-        var list = Array(payload is Dictionary<string, object?> d ? d.Get("friends") : payload);
+        var list = Data.Array(payload is Dictionary<string, object?> d ? d.Get("friends") : payload);
         var friends = new Dictionary<string, Dictionary<string, object?>>();
         foreach (var item in list.OfType<Dictionary<string, object?>>())
         {
@@ -141,7 +141,7 @@ public static class FriendTasks
                     if (worker) offer = Quote(friend, owner, profile.Now, config!, opt);
                     var name = SafeName(friend.Get("name")); if (name.Length > 0) label = name;
                 }
-                if (offer?.Cost > funds - silver) offer = null;
+                if (offer != null && offer.Cost > funds - silver) offer = null;
                 if (!wolf && offer == null) { failures = 0; continue; }
                 if (execute)
                 {
@@ -158,7 +158,7 @@ public static class FriendTasks
                     {
                         var current = Row((await Call("user.get")).Data);
                         if (Id(current.Get("uid")) != owner) throw new InvalidDataException("账号身份变化");
-                        wolf = Array(current.Get("visit_fids")).Select(Id).Contains(uid);
+                        wolf = Data.Array(current.Get("visit_fids")).Select(Id).Contains(uid);
                     }
                 }
             }
