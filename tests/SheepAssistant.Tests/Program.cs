@@ -95,4 +95,19 @@ var good = new DemoSession(a.ExpectedUid); var wrong = new DemoSession("not-b");
 verifyAll.Attach(a, good, a.ExpectedUid); verifyAll.Attach(b, wrong, b.ExpectedUid);
 await Fails(() => new QueueRunner(verifyAll).RunAsync([a,b], true, _ => {}, ct), "later account UID mismatch");
 Check(!good.Calls.Contains("user.catch_slave") && !verifyAll.IsReady(b.Id,b.ExpectedUid), "verify all identities before mutations");
+using var customSessions = new AccountSessions();
+var custom = new AccountProfile { ExpectedUid = "extension", Tasks = [new() { Kind = (TaskKind)99 }] };
+customSessions.Attach(custom, new DemoSession(custom.ExpectedUid), custom.ExpectedUid);
+var extension = new ExampleHandler(); var updates = new List<QueueProgress>();
+await new QueueRunner(customSessions, new TaskRegistry([extension])).RunAsync([custom], false, _ => {}, ct, updates.Add);
+Check(extension.Ran && updates.Last().Completed == 1 && updates.Last().Phase == QueuePhase.TaskCompleted, "extension dispatch and progress");
 Console.WriteLine("All offline regression checks passed.");
+sealed class ExampleHandler : ITaskHandler
+{
+    public TaskKind Kind => (TaskKind)99;
+    public string Title => "extension";
+    public bool Ran { get; private set; }
+    public void Validate(TaskSpec spec) { }
+    public Task<TaskResult> ExecuteAsync(IGameSession session, string uid, TaskSpec spec, bool execute, Action<string> log, CancellationToken stop)
+    { Ran = true; return Task.FromResult(new TaskResult(0,0,0,0)); }
+}

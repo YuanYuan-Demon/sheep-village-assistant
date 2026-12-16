@@ -222,10 +222,11 @@ public sealed class AccountSessions : IDisposable
     public void Detach(Guid id) { if (sessions.Remove(id, out var s)) s.Session.Dispose(); }
     public void Dispose() { foreach (var s in sessions.Values) s.Session.Dispose(); sessions.Clear(); }
 }
-public sealed class QueueRunner(AccountSessions sessions)
+public sealed class QueueRunner(AccountSessions sessions, TaskRegistry? registry = null)
 {
+    readonly TaskRegistry handlers = registry ?? TaskRegistry.Default;
     readonly SemaphoreSlim gate = new(1, 1);
-    public async Task RunAsync(IEnumerable<AccountProfile> profiles, bool execute, Action<string> log, CancellationToken stop)
+    public async Task RunAsync(IEnumerable<AccountProfile> profiles, bool execute, Action<string> log, CancellationToken stop, Action<QueueProgress>? progress = null)
     {
         if (!await gate.WaitAsync(0, stop)) throw new InvalidOperationException("已有任务队列运行");
         try
@@ -237,22 +238,30 @@ public sealed class QueueRunner(AccountSessions sessions)
             foreach (var p in plan)
             {
                 if (!sessions.IsReady(p.Id, p.ExpectedUid)) throw new InvalidOperationException("请先登录：" + p.Name);
-                foreach (var t in p.Tasks) { t.Options.Validate(); if (!Enum.IsDefined(t.Kind)) throw new InvalidDataException("任务类型无效"); }
+                foreach (var t in p.Tasks) handlers.Resolve(t.Kind).Validate(t);
             }
             // Verify all sessions before any account can send a mutation.
-            foreach (var p in plan) await sessions.SwitchAsync(p, stop);
+            int total = plan.Sum(p => p.Tasks.Count), done = 0;
+            foreach (var p in plan)
+            {
+                progress?.Invoke(new(QueuePhase.Verifying, p.Id, p.Name, null, "", done, total));
+                await sessions.SwitchAsync(p, stop);
+            }
             foreach (var p in plan)
             {
                 stop.ThrowIfCancellationRequested(); log("切换账号：" + p.Name);
+                progress?.Invoke(new(QueuePhase.SwitchingAccount, p.Id, p.Name, null, "", done, total));
                 var session = await sessions.SwitchAsync(p, stop);
                 foreach (var t in p.Tasks)
                 {
-                    stop.ThrowIfCancellationRequested(); log("开始任务：" + TaskLabels.Name(t.Kind));
+                    stop.ThrowIfCancellationRequested(); var handler = handlers.Resolve(t.Kind); log("开始任务：" + handler.Title);
+                    progress?.Invoke(new(QueuePhase.RunningTask, p.Id, p.Name, t.Id, handler.Title, done, total));
                     TaskResult r;
-                    try { r = await FriendTasks.RunAsync(session, p.ExpectedUid, t, execute, log, stop); }
+                    try { r = await handler.ExecuteAsync(session, p.ExpectedUid, t, execute, log, stop); }
                     catch (OperationCanceledException) when (stop.IsCancellationRequested) { throw; }
                     catch { sessions.Detach(p.Id); throw; }
                     log($"完成：雇佣 {r.Hires}，估价 {r.Silver}，敲狼 {r.Wolves}，跳过 {r.Skipped}");
+                    progress?.Invoke(new(QueuePhase.TaskCompleted, p.Id, p.Name, t.Id, handler.Title, ++done, total));
                 }
             }
         }

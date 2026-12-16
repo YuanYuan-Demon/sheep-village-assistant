@@ -14,19 +14,20 @@ using System.Diagnostics;
 using SheepAssistant.Core;
 
 namespace SheepAssistant.Desktop;
-public partial class MainWindow : Window
+public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 {
     readonly ProfileStore store = new();
-    readonly ObservableCollection<AccountProfile> profiles = [];
+    readonly MainViewModel vm;
+    ObservableCollection<AccountProfile> profiles => vm.Profiles;
     readonly AccountSessions sessions = new();
     readonly QueueRunner runner;
-    readonly ObservableCollection<string> logs = [];
+    ObservableCollection<string> logs => vm.Logs;
     AccountProfile? selected;
     ForumLogin? pending;
     Guid pendingId;
     string pendingUser = "";
-    CancellationTokenSource? active;
-    bool busy, configValid = true;
+    bool busy => vm.IsBusy;
+    bool configValid { get => vm.ConfigValid; set => vm.ConfigValid = value; }
     DailySchedule schedule = new();
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(10) };
     DateOnly? consideredDay;
@@ -37,7 +38,9 @@ public partial class MainWindow : Window
     TaskSpec? dragItem;
     public MainWindow()
     {
-        InitializeComponent();
+        vm = new MainViewModel(Run, Log);
+        InitializeComponent(); DataContext = vm;
+        vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(MainViewModel.IsBusy)) { UpdateState(); UpdateIdentity(); } };
         runner = new(sessions);
         Tasks.Columns.Add(new DataGridCheckBoxColumn { Header = "启用", Binding = new Binding("Enabled") { UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged } });
         Tasks.Columns.Add(new DataGridTextColumn { Header = "任务", IsReadOnly = true, Binding = new Binding("Kind") { Converter = new LabelConverter() }, Width = new DataGridLength(2, DataGridLengthUnitType.Star) });
@@ -79,18 +82,17 @@ public partial class MainWindow : Window
         Accounts.IsEnabled = !busy; Editor.IsEnabled = !busy && selected != null;
         // Disable the account-list controls as well as the list during execution.
         if (Accounts.Parent is DockPanel panel) panel.IsEnabled = !busy;
-        SaveButton.IsEnabled = PreviewButton.IsEnabled = ExecuteButton.IsEnabled = DemoButton.IsEnabled = !busy && configValid;
-        StopButton.IsEnabled = busy; ScheduleButton.IsEnabled = !busy && configValid;
+        SaveButton.IsEnabled = !busy && configValid;
+        ScheduleButton.IsEnabled = !busy && configValid;
         ScheduleButton.Content = schedule.Enabled ? "定时 " + schedule.At.ToString("HH:mm") : "定时设置";
         Status.Text = busy ? "正在运行，停止后才可修改账号或任务" : configValid ? "就绪 · 双击任务编辑参数" : "配置异常，请修复 profiles.json 后重启";
     }
     async Task Busy(Func<CancellationToken, Task> action)
     {
         if (busy) return;
-        using var cts = new CancellationTokenSource(); active = cts; busy = true; UpdateState();
-        try { await action(cts.Token); }
+        try { await vm.RunExclusiveAsync(action); }
         catch (Exception e) { Error(e); }
-        finally { active = null; busy = false; UpdateState(); UpdateIdentity(); }
+        finally { UpdateState(); UpdateIdentity(); }
     }
     bool CommitTasks() => Tasks.CommitEdit(DataGridEditingUnit.Cell, true) && Tasks.CommitEdit(DataGridEditingUnit.Row, true);
     void ClearPending()
@@ -354,28 +356,24 @@ public partial class MainWindow : Window
                 var plan = snapshot.Where(p => p.Enabled).Select(p => p with { ExpectedUid = "demo-" + p.Id.ToString("N") }).ToArray();
                 foreach (var p in plan) isolated.Attach(p, new DemoSession(p.ExpectedUid), p.ExpectedUid);
                 Log("离线模拟（不连接服务器，状态每轮重置）");
-                await new QueueRunner(isolated).RunAsync(plan, true, Log, ct);
+                await new QueueRunner(isolated).RunAsync(plan, true, Log, ct, vm.Report);
             }
-            else { Log(execute ? "联网执行" : "联网预览（不发送写请求）"); await runner.RunAsync(snapshot, execute, Log, ct); }
+            else { Log(execute ? "联网执行" : "联网预览（不发送写请求）"); await runner.RunAsync(snapshot, execute, Log, ct, vm.Report); }
             ct.ThrowIfCancellationRequested(); Log("队列完成"); outcome = "成功";
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { outcome = "停止"; Error(new OperationCanceledException(ct)); }
             catch (Exception ex) { Error(ex); }
             finally
             {
-                var lines = runLines?.ToArray() ?? []; runLines = null;
+                vm.Finish(outcome); var lines = runLines?.ToArray() ?? []; runLines = null;
                 try { store.SaveHistory(new RunHistory(Guid.NewGuid(), started, DateTimeOffset.Now, mode, outcome, snapshot.Where(p => p.Enabled && p.Tasks.Any(t => t.Enabled)).Select(p => p.Name).ToArray(), lines)); }
                 catch { Log("运行历史写入失败，请检查本机存储"); }
             }
         });
     }
-    async void DemoClick(object s, RoutedEventArgs e) => await Run(true, true);
-    async void PreviewClick(object s, RoutedEventArgs e) => await Run(false, false);
-    async void ExecuteClick(object s, RoutedEventArgs e) => await Run(true, false);
-    void StopClick(object s, RoutedEventArgs e) { active?.Cancel(); Log("已请求停止，不会发出后续任务请求"); }
     void OnClosing(object? s, CancelEventArgs e)
     {
-        if (busy) { e.Cancel = true; active?.Cancel(); Log("请在停止完成后关闭窗口"); return; }
+        if (busy) { e.Cancel = true; vm.Cancel(); Log("请在停止完成后关闭窗口"); return; }
         if (configValid && !TrySave() && Confirm("配置未保存，仍然退出？", "确认") != MessageBoxResult.Yes) { e.Cancel = true; return; }
         timer.Stop(); ClearPending(); sessions.Dispose();
     }

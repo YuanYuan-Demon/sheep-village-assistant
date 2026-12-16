@@ -1,21 +1,22 @@
-<Window x:Class="SheepAssistant.Desktop.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+<ui:FluentWindow xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml" x:Class="SheepAssistant.Desktop.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="羊村助手 · .NET 10" Width="1360" Height="840" MinWidth="980" MinHeight="660" WindowStartupLocation="CenterScreen"
-        Background="#F2F5F7" FontFamily="Microsoft YaHei UI" FontSize="13" Closing="OnClosing">
+        ExtendsContentIntoTitleBar="True" Background="{DynamicResource ApplicationBackgroundBrush}" FontFamily="Microsoft YaHei UI" FontSize="13" Closing="OnClosing">
+  <DockPanel><ui:TitleBar DockPanel.Dock="Top" Title="羊村助手" />
   <Grid Margin="18">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="5"/><RowDefinition Height="175"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <DockPanel Margin="0,0,0,12">
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
         <Button Content="定时设置" Click="ScheduleClick" x:Name="ScheduleButton"/><Button Content="历史" Click="HistoryClick"/><Button Content="保存配置" Click="SaveClick" x:Name="SaveButton"/>
-        <Button Content="离线模拟" Click="DemoClick" x:Name="DemoButton"/>
-        <Button Content="预览队列" Click="PreviewClick" x:Name="PreviewButton"/>
-        <Button Content="开始执行" Click="ExecuteClick" x:Name="ExecuteButton" Background="#2167AE" Foreground="White"/>
-        <Button Content="停止" Click="StopClick" x:Name="StopButton" IsEnabled="False"/>
+        <Button Content="离线模拟" Command="{Binding DemoCommand}" x:Name="DemoButton"/>
+        <Button Content="预览队列" Command="{Binding PreviewCommand}" x:Name="PreviewButton"/>
+        <ui:Button Appearance="Primary" Content="开始执行" Command="{Binding ExecuteCommand}" x:Name="ExecuteButton"/>
+        <Button Content="停止" Command="{Binding StopCommand}" x:Name="StopButton"/>
       </StackPanel>
-      <StackPanel><TextBlock Text="羊村助手" FontSize="25" FontWeight="Bold" Foreground="#18334B"/><TextBlock Text="账号配置 / 任务编排 / 执行日志" Foreground="#536879"/></StackPanel>
+      <StackPanel><TextBlock Text="羊村助手" FontSize="25" FontWeight="Bold" /><TextBlock Text="账号配置 / 任务编排 / 执行日志" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/></StackPanel>
     </DockPanel>
     <Grid Grid.Row="1">
       <Grid.ColumnDefinitions><ColumnDefinition Width="230" MinWidth="180"/><ColumnDefinition Width="5"/><ColumnDefinition Width="*" MinWidth="500"/></Grid.ColumnDefinitions>
-      <Border Background="White" CornerRadius="8" Padding="12">
+      <Border Background="{DynamicResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="12">
         <DockPanel>
           <StackPanel DockPanel.Dock="Top">
             <TextBlock Text="账号列表（按顺序执行）" FontSize="15" FontWeight="Bold" Margin="0,0,0,8"/>
@@ -48,7 +49,7 @@
               <Button Content="登录并核对角色" Click="Login"/>
               <Button Content="退出登录" Click="Logout"/>
             </WrapPanel>
-            <TextBlock Text="每个账号使用独立会话；首次登录需确认角色 UID。验证码由用户输入，已验证的会话可自动切换。" TextWrapping="Wrap" Foreground="#536879" Margin="0,4"/>
+            <TextBlock Text="每个账号使用独立会话；首次登录需确认角色 UID。验证码由用户输入，已验证的会话可自动切换。" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,4"/>
           </StackPanel>
         </Border>
         <Border Grid.Row="1" Background="White" CornerRadius="8" Padding="12">
@@ -59,7 +60,7 @@
                 <Button Content="+ 好友综合任务" Click="AddBoth"/><Button Content="+ 抓苦工" Click="AddWorkers"/><Button Content="+ 敲狼" Click="AddWolves"/>
                 <Button Content="任务设置" Click="EditTask"/><Button Content="删除任务" Click="RemoveTask"/><Button Content="上移" Click="TaskUp"/><Button Content="下移" Click="TaskDown"/>
               </WrapPanel>
-              <TextBlock Text="勾选需要运行的任务；可通过上移/下移或拖动行头排序。双击任务打开独立设置；预算按单个任务计算。" Foreground="#536879" TextWrapping="Wrap"/>
+              <TextBlock Text="勾选需要运行的任务；可通过上移/下移或拖动行头排序。双击任务打开独立设置；预算按单个任务计算。" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
             </StackPanel>
             <DataGrid x:Name="Tasks" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False"
                       MouseDoubleClick="TaskDoubleClick" SelectionMode="Single" SelectionUnit="FullRow" RowHeaderWidth="26" HeadersVisibility="All" GridLinesVisibility="Horizontal"
@@ -75,6 +76,6 @@
         <ListBox x:Name="Logs" FontFamily="Consolas, Microsoft YaHei UI" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Auto"/>
       </DockPanel>
     </Border>
-    <TextBlock Grid.Row="4" x:Name="Status" Text="就绪" Foreground="#536879" Margin="0,10,0,0"/>
-  </Grid>
-</Window>
+    <DockPanel Grid.Row="4" Margin="0,10,0,0"><ProgressBar DockPanel.Dock="Right" Width="170" Height="8" Maximum="{Binding Total}" Value="{Binding Completed}" Margin="12,0"/><TextBlock DockPanel.Dock="Right" Text="{Binding Current}" Margin="8,0"/><TextBlock x:Name="Status" Text="就绪" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/></DockPanel>
+  </Grid></DockPanel>
+</ui:FluentWindow>

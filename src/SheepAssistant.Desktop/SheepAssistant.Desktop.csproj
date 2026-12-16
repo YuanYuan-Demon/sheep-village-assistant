@@ -7,8 +7,10 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>SheepAssistant</AssemblyName>
+    <Version>2.0.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../SheepAssistant.Core/SheepAssistant.Core.csproj" />
+    <PackageReference Include="WPF-UI" Version="4.2.0" />
   </ItemGroup>
 </Project>
