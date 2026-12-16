@@ -20,7 +20,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     readonly MainViewModel vm;
     ObservableCollection<AccountProfile> profiles => vm.Profiles;
     readonly AccountSessions sessions = new();
-    readonly QueueRunner runner;
+    readonly QueueExecutionService execution;
     ObservableCollection<string> logs => vm.Logs;
     AccountProfile? selected;
     ForumLogin? pending;
@@ -35,7 +35,9 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     readonly HashSet<Guid> loggedOut = [];
     List<string>? runLines;
     DesktopLifecycle? lifecycle;
-    bool exitRequested;
+    bool exitRequested, startupHandled, closed;
+    readonly CancellationTokenSource lifetime = new();
+    bool autoCheck = true;
     Point dragStart;
     TaskSpec? dragItem;
     public MainWindow()
@@ -43,7 +45,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         vm = new MainViewModel(Run, Log);
         InitializeComponent(); DataContext = vm;
         vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(MainViewModel.IsBusy)) { UpdateState(); UpdateIdentity(); } };
-        runner = new(sessions);
+        execution = new(sessions);
         Tasks.Columns.Add(new DataGridCheckBoxColumn { Header = "启用", Binding = new Binding("Enabled") { UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged } });
         Tasks.Columns.Add(new DataGridTextColumn { Header = "任务", IsReadOnly = true, Binding = new Binding("Kind") { Converter = new LabelConverter() }, Width = new DataGridLength(2, DataGridLengthUnitType.Star) });
         Tasks.Columns.Add(new DataGridTextColumn { Header = "雇佣策略", IsReadOnly = true, Binding = new Binding("Options.Strategy") { Converter = new LabelConverter() }, Width = new DataGridLength(2.5, DataGridLengthUnitType.Star) });
@@ -56,7 +58,15 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         Accounts.ItemsSource = profiles; Accounts.SelectedIndex = 0;
         try { schedule = store.LoadSchedule(); } catch { Log("定时配置读取失败，定时运行已禁用。"); }
         timer.Tick += ScheduleTick; timer.Start();
-        Loaded += (_, _) => { lifecycle ??= new DesktopLifecycle(() => Dispatcher.Invoke(ShowFromTray), () => Dispatcher.Invoke(vm.Cancel), () => Dispatcher.Invoke(ExitFromTray)); if (Environment.GetCommandLineArgs().Contains("--tray")) Hide(); };
+        try { autoCheck = store.LoadAutoCheck(); } catch { autoCheck = false; }
+        Loaded += async (_, _) =>
+        {
+            if (startupHandled) return; startupHandled = true;
+            try { lifecycle = new DesktopLifecycle(() => Dispatcher.Invoke(ShowFromTray), () => Dispatcher.Invoke(vm.Cancel), () => Dispatcher.Invoke(ExitFromTray)); }
+            catch { Log("系统托盘初始化失败，窗口关闭将直接退出。"); }
+            if (lifecycle != null && Environment.GetCommandLineArgs().Contains("--tray")) Hide();
+            if (autoCheck) await CheckOnStartup();
+        };
         UpdateState();
     }
     sealed class LabelConverter : IValueConverter
@@ -353,15 +363,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             try
             {
             if (scheduled && schedule.RestoreSavedAccounts) await RestoreAccountsAsync(snapshot, ct, true);
-            if (demo)
-            {
-                using var isolated = new AccountSessions();
-                var plan = snapshot.Where(p => p.Enabled).Select(p => p with { ExpectedUid = "demo-" + p.Id.ToString("N") }).ToArray();
-                foreach (var p in plan) isolated.Attach(p, new DemoSession(p.ExpectedUid), p.ExpectedUid);
-                Log("离线模拟（不连接服务器，状态每轮重置）");
-                await new QueueRunner(isolated).RunAsync(plan, true, Log, ct, vm.Report);
-            }
-            else { Log(execute ? "联网执行" : "联网预览（不发送写请求）"); await runner.RunAsync(snapshot, execute, Log, ct, vm.Report); }
+            await execution.RunAsync(snapshot, execute, demo, Log, vm.Report, ct);
             ct.ThrowIfCancellationRequested(); Log("队列完成"); outcome = "成功";
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { outcome = "停止"; Error(new OperationCanceledException(ct)); }
@@ -376,6 +378,16 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     }
     void ShowFromTray() { Show(); if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); }
     void ExitFromTray() { exitRequested = true; Close(); }
+    async Task CheckOnStartup()
+    {
+        try
+        {
+            var release = await ReleaseUpdate.CheckAsync(lifetime.Token);
+            if (!closed && release != null) { Log("发现新版 " + release.Version + "，点击检查更新下载安装"); lifecycle?.Notify("发现新版本 " + release.Version); }
+        }
+        catch (OperationCanceledException) { }
+        catch { if (!closed) Log("启动时版本检查未完成，可手动检查更新。"); }
+    }
     async void UpdateClick(object s, RoutedEventArgs e)
     {
         if (busy || !configValid) return;
@@ -399,20 +411,22 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     }
     void BackgroundClick(object s, RoutedEventArgs e)
     {
+        if (busy) return;
         var dialog = new Window { Owner = this, Title = "后台设置", Width = 420, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         var p = new StackPanel { Margin = new Thickness(20) }; dialog.Content = p;
         var startup = new CheckBox { Content = "登录 Windows 时启动到系统托盘" };
+        var check = new CheckBox { Content = "启动时自动检查正式更新", IsChecked = autoCheck };
         try { startup.IsChecked = DesktopLifecycle.AutoStart; } catch (Exception ex) { Error(ex); }
-        p.Children.Add(startup); p.Children.Add(new TextBlock { Text = "关闭窗口仅隐藏至托盘；通过托盘菜单退出。后台仍可按授权的每日计划运行。", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,10,0,10) });
+        p.Children.Add(startup); p.Children.Add(check); p.Children.Add(new TextBlock { Text = "关闭窗口仅隐藏至托盘；通过托盘菜单退出。后台仍可按授权的每日计划运行。", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,10,0,10) });
         var save = new Button { Content = "保存" }; p.Children.Add(save);
-        save.Click += (_,_) => { try { DesktopLifecycle.SetAutoStart(startup.IsChecked == true); dialog.Close(); } catch(Exception ex) { Error(ex); } };
+        save.Click += (_,_) => { try { DesktopLifecycle.SetAutoStart(startup.IsChecked == true); store.SaveAutoCheck(check.IsChecked == true); autoCheck = check.IsChecked == true; dialog.Close(); } catch(Exception ex) { Error(ex); } };
         dialog.ShowDialog();
     }
     void OnClosing(object? s, CancelEventArgs e)
     {
-        if (!exitRequested) { e.Cancel = true; Hide(); return; }
+        if (!exitRequested && lifecycle != null) { e.Cancel = true; Hide(); return; }
         if (busy) { e.Cancel = true; exitRequested = false; vm.Cancel(); Log("请在停止完成后从托盘退出"); return; }
-        if (configValid && !TrySave() && Confirm("配置未保存，仍然退出？", "确认") != MessageBoxResult.Yes) { e.Cancel = true; return; }
-        timer.Stop(); ClearPending(); sessions.Dispose(); lifecycle?.Dispose();
+        if (configValid && !TrySave() && Confirm("配置未保存，仍然退出？", "确认") != MessageBoxResult.Yes) { e.Cancel = true; exitRequested = false; return; }
+        closed = true; lifetime.Cancel(); timer.Stop(); ClearPending(); sessions.Dispose(); lifecycle?.Dispose();
     }
 }

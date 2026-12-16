@@ -29,5 +29,6 @@ public sealed class DesktopLifecycle : IDisposable
         if (!Path.GetFileName(exe).Equals("SheepAssistant.exe",StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("请使用发布版 EXE 设置开机启动");
         key.SetValue(Name, "\"" + exe + "\" --tray");
     }
+    public void Notify(string message) => icon.ShowBalloonTip(5000,"羊村助手",message,Forms.ToolTipIcon.Info);
     public void Dispose() { icon.Visible = false; icon.ContextMenuStrip?.Dispose(); icon.Dispose(); }
 }

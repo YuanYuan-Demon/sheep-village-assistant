@@ -28,9 +28,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public ICommand StopCommand { get; }
     public MainViewModel(Func<bool,bool,Task> run, Action<string> log)
     {
-        DemoCommand = new AsyncCommand(() => run(true,true), () => CanEdit);
-        PreviewCommand = new AsyncCommand(() => run(false,false), () => CanEdit);
-        ExecuteCommand = new AsyncCommand(() => run(true,false), () => CanEdit);
+        async Task SafeRun(bool execute,bool demo) { try { await run(execute,demo); } catch { log("操作未完成，请检查配置与运行日志"); } }
+        DemoCommand = new AsyncCommand(() => SafeRun(true,true), () => CanEdit);
+        PreviewCommand = new AsyncCommand(() => SafeRun(false,false), () => CanEdit);
+        ExecuteCommand = new AsyncCommand(() => SafeRun(true,false), () => CanEdit);
         StopCommand = new AsyncCommand(() => { active?.Cancel(); log("已请求停止，不会发出后续任务请求"); return Task.CompletedTask; }, () => IsBusy);
     }
     void Changed([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new(name));

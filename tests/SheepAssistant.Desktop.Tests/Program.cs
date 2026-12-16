@@ -26,6 +26,23 @@ static class Program
             var time = DateTimeOffset.Now;
             store.SaveHistory(new RunHistory(Guid.NewGuid(), time, time, "离线模拟", "成功", ["测试"], ["finished"]));
             Check(Directory.GetFiles(store.HistoryFolder, "*.json").Length == 1, "history persistence");
+            Check(store.LoadAutoCheck(),"automatic version check default");
+            store.SaveAutoCheck(false); Check(!store.LoadAutoCheck(),"version check opt out");
+            Check(ReleaseUpdate.IsNewer(new Version(2,1,0),new Version(2,0,0,0)) && !ReleaseUpdate.IsNewer(new Version(2,0,0),new Version(2,0,0,0)), "version comparison");
+            Check(ReleaseUpdate.SafeEntryPath(dir,"bin/SheepAssistant.exe").StartsWith(dir), "valid update path");
+            bool rejected = false; try { ReleaseUpdate.SafeEntryPath(dir,"../evil.exe"); } catch (InvalidDataException) { rejected = true; }
+            Check(rejected,"update traversal rejected");
+            var vm = new MainViewModel((_,_) => Task.CompletedTask,_ => {});
+            Check(vm.ExecuteCommand.CanExecute(null) && !vm.StopCommand.CanExecute(null), "idle commands");
+            vm.RunExclusiveAsync(ct =>
+            {
+                Check(vm.IsBusy && vm.StopCommand.CanExecute(null) && !vm.ExecuteCommand.CanExecute(null), "busy commands");
+                vm.Report(new(QueuePhase.TaskCompleted,Guid.NewGuid(),"测试",Guid.NewGuid(),"任务",1,2));
+                Check(vm.Completed == 1 && vm.Total == 2, "progress binding");
+                vm.Cancel(); Check(ct.IsCancellationRequested,"view model cancellation");
+                return Task.CompletedTask;
+            }).GetAwaiter().GetResult();
+            Check(!vm.IsBusy,"busy reset");
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             foreach (var kind in Enum.GetValues<TaskKind>())
             {

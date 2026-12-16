@@ -9,6 +9,9 @@ public sealed class ProfileStore
     readonly string folder;
     readonly JsonSerializerOptions json = new() { WriteIndented = true };
     public ProfileStore(string? root = null) => folder = root ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SheepAssistant", "v2");
+    string AutoCheckFile => Path.Combine(folder,"auto-check.json");
+    public bool LoadAutoCheck() => !File.Exists(AutoCheckFile) || JsonSerializer.Deserialize<bool>(File.ReadAllBytes(AutoCheckFile));
+    public void SaveAutoCheck(bool value) => Write(AutoCheckFile,JsonSerializer.SerializeToUtf8Bytes(value));
     public string HistoryFolder => Path.Combine(folder, "history");
     string ScheduleFile => Path.Combine(folder, "schedule.json");
     public DailySchedule LoadSchedule() => File.Exists(ScheduleFile)

@@ -24,7 +24,7 @@ public static class ReleaseUpdate
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct)); var r = doc.RootElement;
         var tag = r.GetProperty("tag_name").GetString() ?? "";
         if (r.GetProperty("draft").GetBoolean() || r.GetProperty("prerelease").GetBoolean() || !Regex.IsMatch(tag, @"^v\d+\.\d+\.\d+$") || !Version.TryParse(tag[1..], out var v)) return null;
-        if (new Version(v.Major,v.Minor,v.Build,0) <= Current) return null;
+        if (!IsNewer(v,Current)) return null;
         Uri Asset(string name)
         {
             var asset = r.GetProperty("assets").EnumerateArray().Single(a => a.GetProperty("name").GetString() == name);
@@ -34,9 +34,18 @@ public static class ReleaseUpdate
         }
         return new(v, Asset("SheepAssistant-win-x64.zip"), Asset("SheepAssistant-win-x64.sha256"));
     }
+    public static bool IsNewer(Version candidate,Version current) => new Version(candidate.Major,candidate.Minor,Math.Max(0,candidate.Build),0) > new Version(current.Major,current.Minor,Math.Max(0,current.Build),0);
+    public static string SafeEntryPath(string root,string entry)
+    {
+        var prefix = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var path = Path.GetFullPath(Path.Combine(root,entry));
+        if (!path.StartsWith(prefix,StringComparison.OrdinalIgnoreCase) || entry.Contains(':') || entry.Split('/','\\').Any(part => part is "." or ".." || part.EndsWith(' ') || part.EndsWith('.')))
+            throw new InvalidDataException("更新包路径异常");
+        return path;
+    }
     public static async Task<string> StageAsync(ReleaseInfo release, CancellationToken ct)
     {
-        if (!Environment.Is64BitOperatingSystem) throw new InvalidOperationException("仅支持 Windows x64 发布包");
+        if (System.Runtime.InteropServices.RuntimeInformation.OSArchitecture != System.Runtime.InteropServices.Architecture.X64) throw new InvalidOperationException("仅支持 Windows x64 发布包");
         using var c = Client();
         using var hashResponse = await c.GetAsync(release.Hash, ct); hashResponse.EnsureSuccessStatusCode();
         var expected = (await hashResponse.Content.ReadAsStringAsync(ct)).Trim();
@@ -61,12 +70,10 @@ public static class ReleaseUpdate
             using (var archive = ZipFile.OpenRead(zip))
             {
                 if (archive.Entries.Count > 5000 || archive.Entries.Sum(e => e.Length) > MaxExtract) throw new InvalidDataException("解压大小超限");
-                var prefix = Path.GetFullPath(staging) + Path.DirectorySeparatorChar;
                 foreach (var entry in archive.Entries)
                 {
                     ct.ThrowIfCancellationRequested();
-                    var path = Path.GetFullPath(Path.Combine(staging,entry.FullName));
-                    if (!path.StartsWith(prefix,StringComparison.OrdinalIgnoreCase) || entry.FullName.Contains(':')) throw new InvalidDataException("更新包路径异常");
+                    var path = SafeEntryPath(staging,entry.FullName);
                     if (entry.Name.Length == 0) { Directory.CreateDirectory(path); continue; }
                     Directory.CreateDirectory(Path.GetDirectoryName(path)!); entry.ExtractToFile(path,false);
                 }
