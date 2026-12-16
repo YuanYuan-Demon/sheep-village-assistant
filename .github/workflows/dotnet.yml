@@ -23,6 +23,8 @@ jobs:
         run: dotnet run --project tests/SheepAssistant.Desktop.Tests/SheepAssistant.Desktop.Tests.csproj -c Release
       - name: Publish Windows x64
         run: dotnet publish src/SheepAssistant.Desktop/SheepAssistant.Desktop.csproj -c Release -r win-x64 --self-contained true -o publish
+      - name: Verify actual publish package update
+        run: dotnet run --project tests/SheepAssistant.Desktop.Tests -c Release -- --verify-publish publish
       - uses: actions/upload-artifact@v6
         with:
           name: SheepAssistant-win-x64

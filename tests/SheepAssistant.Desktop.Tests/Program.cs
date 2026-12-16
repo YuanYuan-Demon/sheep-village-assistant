@@ -6,8 +6,9 @@ static class Program
 {
     static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--verify-publish") { VerifyPublish(args[1]).GetAwaiter().GetResult(); return; }
         var dir = Path.Combine(Path.GetTempPath(), "sheep-desktop-tests-" + Guid.NewGuid().ToString("N"));
         try
         {
@@ -61,5 +62,26 @@ static class Program
             Console.WriteLine("All Windows desktop storage and dialog checks passed.");
         }
         finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+    }
+    static async Task VerifyPublish(string publish)
+    {
+        var root = Path.Combine(Path.GetTempPath(),"sheep-update-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var zip = Path.Combine(root,"release.zip"); var stage = Path.Combine(root,"stage");
+            Directory.CreateDirectory(stage);
+            System.IO.Compression.ZipFile.CreateFromDirectory(publish,zip);
+            string hash;
+            using (var stream = File.OpenRead(zip)) hash = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(stream));
+            bool rejected = false;
+            try { await ReleaseUpdate.VerifyAndExtractAsync(zip,new string('0',64),stage,ReleaseUpdate.Current,default); }
+            catch (InvalidDataException) { rejected = true; }
+            Check(rejected && !Directory.EnumerateFileSystemEntries(stage).Any(),"bad checksum blocked before extraction");
+            var exe = await ReleaseUpdate.VerifyAndExtractAsync(zip,hash,stage,ReleaseUpdate.Current,default);
+            Check(File.Exists(exe) && File.Exists(Path.Combine(stage,"SheepAssistant.dll")),"real release ZIP verified");
+            Console.WriteLine("Actual published ZIP checksum and update extraction passed.");
+        }
+        finally { Directory.Delete(root,true); }
     }
 }

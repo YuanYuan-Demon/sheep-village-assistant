@@ -46,6 +46,7 @@ public static class ReleaseUpdate
     public static async Task<string> StageAsync(ReleaseInfo release, CancellationToken ct)
     {
         if (System.Runtime.InteropServices.RuntimeInformation.OSArchitecture != System.Runtime.InteropServices.Architecture.X64) throw new InvalidOperationException("仅支持 Windows x64 发布包");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromMinutes(5)); ct = timeout.Token;
         using var c = Client();
         using var hashResponse = await c.GetAsync(release.Hash, ct); hashResponse.EnsureSuccessStatusCode();
         var expected = (await hashResponse.Content.ReadAsStringAsync(ct)).Trim();
@@ -65,25 +66,42 @@ public static class ReleaseUpdate
                 while ((read = await source.ReadAsync(buffer,ct)) > 0)
                 { total += read; if (total > MaxZip) throw new InvalidDataException("更新包过大"); await dest.WriteAsync(buffer.AsMemory(0,read),ct); }
             }
-            await using (var stream = File.OpenRead(zip))
-            { if (!Convert.ToHexString(await SHA256.HashDataAsync(stream,ct)).Equals(expected,StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("更新包 SHA256 不匹配"); }
-            using (var archive = ZipFile.OpenRead(zip))
-            {
-                if (archive.Entries.Count > 5000 || archive.Entries.Sum(e => e.Length) > MaxExtract) throw new InvalidDataException("解压大小超限");
-                foreach (var entry in archive.Entries)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    var path = SafeEntryPath(staging,entry.FullName);
-                    if (entry.Name.Length == 0) { Directory.CreateDirectory(path); continue; }
-                    Directory.CreateDirectory(Path.GetDirectoryName(path)!); entry.ExtractToFile(path,false);
-                }
-            }
-            var exe = Path.Combine(staging,"SheepAssistant.exe");
-            if (!File.Exists(exe)) throw new InvalidDataException("更新包缺少程序");
-            var version = FileVersionInfo.GetVersionInfo(exe);
-            if (version.FileMajorPart != release.Version.Major || version.FileMinorPart != release.Version.Minor || version.FileBuildPart != release.Version.Build) throw new InvalidDataException("更新包版本不匹配");
+            var exe = await VerifyAndExtractAsync(zip,expected,staging,release.Version,ct);
             success = true; return exe;
         }
         finally { File.Delete(zip); if (!success && Directory.Exists(staging)) Directory.Delete(staging,true); }
+    }
+    // Also used in CI with the actual published ZIP, without launching it.
+    public static async Task<string> VerifyAndExtractAsync(string zip,string expected,string staging,Version target,CancellationToken ct)
+    {
+        if (!Regex.IsMatch(expected,@"^[0-9a-fA-F]{64}$") || new FileInfo(zip).Length > MaxZip) throw new InvalidDataException("更新包校验参数无效");
+        if (!Directory.Exists(staging) || Directory.EnumerateFileSystemEntries(staging).Any()) throw new InvalidDataException("更新目录必须为空");
+        await using (var stream = File.OpenRead(zip))
+            if (!Convert.ToHexString(await SHA256.HashDataAsync(stream,ct)).Equals(expected,StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("更新包 SHA256 不匹配");
+        using (var archive = ZipFile.OpenRead(zip))
+        {
+            if (archive.Entries.Count > 5000 || archive.Entries.Sum(e => e.Length) > MaxExtract) throw new InvalidDataException("解压大小超限");
+            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in archive.Entries)
+            {
+                ct.ThrowIfCancellationRequested();
+                var path = SafeEntryPath(staging,entry.FullName);
+                // Reject symlinks and duplicate paths before writing any archive entries.
+                if (((entry.ExternalAttributes >> 16) & 0xF000) == 0xA000 || !paths.Add(path.TrimEnd(Path.DirectorySeparatorChar))) throw new InvalidDataException("更新包含符号链接或重复路径");
+            }
+            foreach (var entry in archive.Entries)
+            {
+                ct.ThrowIfCancellationRequested();
+                var path = SafeEntryPath(staging,entry.FullName);
+                if (entry.Name.Length == 0) { Directory.CreateDirectory(path); continue; }
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!); entry.ExtractToFile(path,false);
+            }
+        }
+        var exe = Path.Combine(staging,"SheepAssistant.exe");
+        if (!File.Exists(exe) || !File.Exists(Path.Combine(staging,"SheepAssistant.dll")) || !File.Exists(Path.Combine(staging,"SheepAssistant.runtimeconfig.json")))
+            throw new InvalidDataException("更新包缺少程序或运行配置");
+        var version = FileVersionInfo.GetVersionInfo(exe);
+        if (version.FileMajorPart != target.Major || version.FileMinorPart != target.Minor || version.FileBuildPart != target.Build) throw new InvalidDataException("更新包版本不匹配");
+        return exe;
     }
 }

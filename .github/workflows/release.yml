@@ -27,6 +27,7 @@ jobs:
       - run: dotnet run --project tests/SheepAssistant.Tests -c Release
       - run: dotnet run --project tests/SheepAssistant.Desktop.Tests -c Release
       - run: dotnet publish src/SheepAssistant.Desktop -c Release -r win-x64 --self-contained true -o publish
+      - run: dotnet run --project tests/SheepAssistant.Desktop.Tests -c Release -- --verify-publish publish
       - name: Archive and checksum
         shell: pwsh
         run: |
