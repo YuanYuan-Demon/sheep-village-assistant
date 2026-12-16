@@ -6,12 +6,14 @@ public sealed record DailySchedule
     public bool Enabled { get; init; }
     public TimeOnly At { get; init; } = new(8, 0);
     public bool RestoreSavedAccounts { get; init; }
-    public bool IsDue(DateTime localNow)
+    public DateOnly? DueDay(DateTime localNow)
     {
-        if (!Enabled) return false;
+        if (!Enabled) return null;
         var due = localNow.Date + At.ToTimeSpan();
-        return localNow >= due && localNow < due.AddMinutes(5);
+        if (localNow < due) due = due.AddDays(-1);
+        return localNow < due.AddMinutes(5) ? DateOnly.FromDateTime(due) : null;
     }
+    public bool IsDue(DateTime localNow) => DueDay(localNow).HasValue;
 }
 public static class TaskLabels
 {

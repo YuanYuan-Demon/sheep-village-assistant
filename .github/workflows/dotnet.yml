@@ -19,6 +19,8 @@ jobs:
         run: dotnet build src/SheepAssistant.Desktop/SheepAssistant.Desktop.csproj -c Release
       - name: Run offline regression checks
         run: dotnet run --project tests/SheepAssistant.Tests/SheepAssistant.Tests.csproj -c Release
+      - name: Run Windows desktop storage and dialog checks
+        run: dotnet run --project tests/SheepAssistant.Desktop.Tests/SheepAssistant.Desktop.Tests.csproj -c Release
       - name: Publish Windows x64
         run: dotnet publish src/SheepAssistant.Desktop/SheepAssistant.Desktop.csproj -c Release -r win-x64 --self-contained true -o publish
       - uses: actions/upload-artifact@v6

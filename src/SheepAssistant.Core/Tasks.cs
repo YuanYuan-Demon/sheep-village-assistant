@@ -186,6 +186,8 @@ public static class FriendTasks
     }
 }
 
+public sealed class SessionVerificationFailure(string message) : InvalidOperationException(message);
+public sealed class SessionIdentityMismatch(string message) : InvalidOperationException(message);
 public sealed class AccountSessions : IDisposable
 {
     readonly Dictionary<Guid, (IGameSession Session, string Uid)> sessions = [];
@@ -206,14 +208,16 @@ public sealed class AccountSessions : IDisposable
     public async Task<IGameSession> SwitchAsync(AccountProfile profile, CancellationToken stop)
     {
         if (!sessions.TryGetValue(profile.Id, out var s) || s.Uid != profile.ExpectedUid) throw new InvalidOperationException("账号尚未登录：" + profile.Name);
-        try
-        {
-            var actual = await IdentifyAsync(s.Session, stop);
-            if (actual.Uid != profile.ExpectedUid) throw new InvalidDataException("账号 UID 不一致，停止");
-            return s.Session;
-        }
+        (string Uid, string Name) actual;
+        try { actual = await IdentifyAsync(s.Session, stop); }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { throw; }
-        catch { Detach(profile.Id); throw new InvalidOperationException("账号会话未通过验证，请重新登录：" + profile.Name); }
+        catch { Detach(profile.Id); throw new SessionVerificationFailure("账号会话未通过验证，请重新登录：" + profile.Name); }
+        if (actual.Uid != profile.ExpectedUid)
+        {
+            Detach(profile.Id);
+            throw new SessionIdentityMismatch("账号 UID 不一致，停止：" + profile.Name);
+        }
+        return s.Session;
     }
     public void Detach(Guid id) { if (sessions.Remove(id, out var s)) s.Session.Dispose(); }
     public void Dispose() { foreach (var s in sessions.Values) s.Session.Dispose(); sessions.Clear(); }

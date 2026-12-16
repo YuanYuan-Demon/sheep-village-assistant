@@ -30,6 +30,8 @@ public partial class MainWindow : Window
     DailySchedule schedule = new();
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(10) };
     DateOnly? consideredDay;
+    int modalDepth;
+    readonly HashSet<Guid> loggedOut = [];
     List<string>? runLines;
     Point dragStart;
     TaskSpec? dragItem;
@@ -63,6 +65,12 @@ public partial class MainWindow : Window
         logs.Add(entry); if (runLines is { Count: < 10000 }) runLines.Add(entry);
         if (logs.Count > 2500) logs.RemoveAt(0);
         Logs.ScrollIntoView(logs[^1]);
+    }
+    MessageBoxResult Confirm(string message, string title, MessageBoxImage icon = MessageBoxImage.Question)
+    {
+        modalDepth++;
+        try { return MessageBox.Show(this, message, title, MessageBoxButton.YesNo, icon); }
+        finally { modalDepth--; }
     }
     void Error(Exception e) => Log(e is OperationCanceledException ? "已停止，请核对在途请求的游戏状态。" :
         e is InvalidDataException or InvalidOperationException or ReadFailure ? e.Message : "操作未完成，请检查网络或本机配置。");
@@ -130,7 +138,7 @@ public partial class MainWindow : Window
     }
     void RemoveAccount(object s, RoutedEventArgs e)
     {
-        if (!configValid || selected == null || MessageBox.Show("删除该配置、会话和已保存的密码？", "确认", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+        if (!configValid || selected == null || Confirm("删除该配置、会话和已保存的密码？", "确认") != MessageBoxResult.Yes) return;
         var p = selected;
         try { store.Forget(p.Id); sessions.Detach(p.Id); profiles.Remove(p); Accounts.SelectedIndex = profiles.Count > 0 ? 0 : -1; TrySave(); } catch (Exception ex) { Error(ex); }
     }
@@ -227,10 +235,10 @@ public partial class MainWindow : Window
                     var (uid, name) = await sessions.IdentifyAsync(session, ct);
                     if (p.ExpectedUid.Length > 0 && uid != p.ExpectedUid) throw new InvalidDataException("角色 UID 与配置不符，登录未切换");
                     if (profiles.Any(x => x.Id != p.Id && x.ExpectedUid == uid)) throw new InvalidDataException("此角色已绑定其他账号");
-                    if (p.ExpectedUid.Length == 0 && MessageBox.Show($"确认绑定角色 {name}（UID {uid}）？", "核对角色", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+                    if (p.ExpectedUid.Length == 0 && Confirm($"确认绑定角色 {name}（UID {uid}）？", "核对角色") != MessageBoxResult.Yes) return;
                     ct.ThrowIfCancellationRequested(); var previous = p.ExpectedUid; p.ExpectedUid = uid;
                     if (!TrySave()) { p.ExpectedUid = previous; throw new InvalidOperationException("无法保存 UID，未建立会话"); }
-                    sessions.Attach(p, session, uid); session = null; Username.IsReadOnly = true;
+                    sessions.Attach(p, session, uid); loggedOut.Remove(p.Id); session = null; Username.IsReadOnly = true;
                     try { if (remember) store.Remember(p, password); else store.Forget(p.Id); }
                     catch { Log("登录成功，但密码保存或清除失败。"); }
                     Log("登录成功 · " + name + " · UID " + uid);
@@ -239,23 +247,24 @@ public partial class MainWindow : Window
             }
         });
     }
-    void Logout(object s, RoutedEventArgs e) { if (selected != null) { sessions.Detach(selected.Id); ClearPending(); Password.Clear(); UpdateIdentity(); Log("已退出当前账号会话"); } }
+    void Logout(object s, RoutedEventArgs e) { if (selected != null) { sessions.Detach(selected.Id); loggedOut.Add(selected.Id); ClearPending(); Password.Clear(); UpdateIdentity(); Log("已退出当前账号会话，本次启动期间不再自动恢复该账号"); } }
     void ForgetPassword(object s, RoutedEventArgs e)
     {
         if (selected == null) return;
         try { store.Forget(selected.Id); Password.Clear(); Remember.IsChecked = false; Log("已清除该账号的本机密码"); } catch (Exception ex) { Error(ex); }
     }
-    Task RestoreAccountsAsync(CancellationToken ct) => RestoreAccountsAsync(profiles, ct);
-    async Task RestoreAccountsAsync(IEnumerable<AccountProfile> plan, CancellationToken ct)
+    Task RestoreAccountsAsync(CancellationToken ct) => RestoreAccountsAsync(profiles, ct, false);
+    async Task RestoreAccountsAsync(IEnumerable<AccountProfile> plan, CancellationToken ct, bool scheduled)
     {
         foreach (var p in plan.Where(p => p.Enabled && p.Tasks.Any(t => t.Enabled)))
         {
             ct.ThrowIfCancellationRequested();
+            if (scheduled && loggedOut.Contains(p.Id)) throw new InvalidOperationException(p.Name + " 已手动退出，请先登录");
             if (sessions.IsReady(p.Id, p.ExpectedUid))
             {
                 try { await sessions.SwitchAsync(p, ct); continue; }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                catch (InvalidOperationException) { Log(p.Name + " 会话已失效，尝试重新登录"); }
+                catch (SessionVerificationFailure) { Log(p.Name + " 会话未通过验证，尝试重新登录"); }
             }
             if (p.ExpectedUid.Length == 0) throw new InvalidOperationException(p.Name + " 尚未绑定 UID，请手动登录");
             var password = store.Restore(p);
@@ -269,7 +278,7 @@ public partial class MainWindow : Window
                 session = await form.LoginAsync(p.Username, password, "", ct);
                 var (uid, _) = await sessions.IdentifyAsync(session, ct);
                 if (uid != p.ExpectedUid) throw new InvalidOperationException(p.Name + " UID 不符，停止恢复");
-                sessions.Attach(p, session, uid); session = null; Log(p.Name + " 会话已恢复");
+                sessions.Attach(p, session, uid); loggedOut.Remove(p.Id); session = null; Log(p.Name + " 会话已恢复");
             }
             finally { session?.Dispose(); }
         }
@@ -277,7 +286,7 @@ public partial class MainWindow : Window
     async void RestoreAccountsClick(object s, RoutedEventArgs e)
     {
         if (!Apply() || !TrySave()) return;
-        if (MessageBox.Show("尝试恢复所有勾选且有任务的账号。仅使用本机已保存密码；需要验证码时停止。", "恢复会话", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+        if (Confirm("尝试恢复所有勾选且有任务的账号。仅使用本机已保存密码；需要验证码时停止。", "恢复会话") != MessageBoxResult.Yes) return;
         await Busy(RestoreAccountsAsync);
     }
     void HistoryClick(object s, RoutedEventArgs e)
@@ -308,8 +317,7 @@ public partial class MainWindow : Window
     }
     async void ScheduleTick(object? s, EventArgs e)
     {
-        if (busy || !configValid || pending != null || !IsLoaded || !schedule.IsDue(DateTime.Now)) return;
-        var day = DateOnly.FromDateTime(DateTime.Now);
+        if (busy || modalDepth != 0 || !configValid || pending != null || !IsLoaded || !IsVisible || !IsEnabled || schedule.DueDay(DateTime.Now) is not DateOnly day) return;
         if (consideredDay == day) return;
         // Do not start unattended work while a dialog is open or another window is active.
         if (Application.Current.Windows.OfType<Window>().Any(w => w != this && w.IsVisible)) return;
@@ -327,7 +335,7 @@ public partial class MainWindow : Window
     async Task Run(bool execute, bool demo)
     {
         if (busy || !configValid || !Apply() || !TrySave()) return;
-        if (execute && !demo && MessageBox.Show("将按勾选顺序执行全部已登录账号的任务。此操作会消耗游戏资源，确认继续？", "确认联网执行", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        if (execute && !demo && Confirm("将按勾选顺序执行全部已登录账号的任务。此操作会消耗游戏资源，确认继续？", "确认联网执行", MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
         await RunPlan(execute, demo, profiles, false);
     }
     async Task RunPlan(bool execute, bool demo, IEnumerable<AccountProfile> source, bool scheduled)
@@ -339,7 +347,7 @@ public partial class MainWindow : Window
             runLines = []; var outcome = "失败";
             try
             {
-            if (scheduled && schedule.RestoreSavedAccounts) await RestoreAccountsAsync(snapshot, ct);
+            if (scheduled && schedule.RestoreSavedAccounts) await RestoreAccountsAsync(snapshot, ct, true);
             if (demo)
             {
                 using var isolated = new AccountSessions();
@@ -351,8 +359,8 @@ public partial class MainWindow : Window
             else { Log(execute ? "联网执行" : "联网预览（不发送写请求）"); await runner.RunAsync(snapshot, execute, Log, ct); }
             ct.ThrowIfCancellationRequested(); Log("队列完成"); outcome = "成功";
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { outcome = "停止"; Log("队列已停止"); throw; }
-            catch (Exception ex) { Error(ex); throw; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { outcome = "停止"; Error(new OperationCanceledException(ct)); }
+            catch (Exception ex) { Error(ex); }
             finally
             {
                 var lines = runLines?.ToArray() ?? []; runLines = null;
@@ -368,7 +376,7 @@ public partial class MainWindow : Window
     void OnClosing(object? s, CancelEventArgs e)
     {
         if (busy) { e.Cancel = true; active?.Cancel(); Log("请在停止完成后关闭窗口"); return; }
-        if (configValid && !TrySave() && MessageBox.Show("配置未保存，仍然退出？", "确认", MessageBoxButton.YesNo) != MessageBoxResult.Yes) { e.Cancel = true; return; }
+        if (configValid && !TrySave() && Confirm("配置未保存，仍然退出？", "确认") != MessageBoxResult.Yes) { e.Cancel = true; return; }
         timer.Stop(); ClearPending(); sessions.Dispose();
     }
 }
