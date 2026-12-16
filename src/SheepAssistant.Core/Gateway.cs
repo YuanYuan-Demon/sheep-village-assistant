@@ -140,7 +140,7 @@ public sealed class ForumLogin : IDisposable
             }
             catch (OperationCanceledException) when (!stop.IsCancellationRequested) { throw new ReadFailure("读取超时"); }
             catch (HttpRequestException) { throw new ReadFailure("网络连接失败"); }
-            catch (IOException e) when (e is not InvalidDataException) { throw new ReadFailure("网络读取失败"); }
+            catch (IOException) { throw new ReadFailure("网络读取失败"); }
         }
     }
     async Task<string> Page(Uri u, CancellationToken stop)
