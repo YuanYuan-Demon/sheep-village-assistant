@@ -1,5 +1,10 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
+using System.Reflection;
+using System.Windows.Threading;
 using SheepAssistant.Core;
 using SheepAssistant.Desktop;
 static class Program
@@ -58,8 +63,19 @@ static class Program
             Directory.CreateDirectory(browserFolder); File.WriteAllText(Path.Combine(browserFolder,"fake"),"not a credential");
             Check(browserFolder != store.BrowserFolder(Guid.NewGuid()),"isolated browser storage");
             store.ClearBrowser(profile.Id); Check(!Directory.Exists(browserFolder),"browser profile cleanup");
+            store.SaveAutoCheck(false);
             var main = new MainWindow(store);
             Check(main.DataContext is MainViewModel && main.Content != null, "Fluent main window XAML and view model constructed");
+            var progress = (ProgressBar?)main.FindName("Progress");
+            Check(progress != null, "main progress bar is named for binding regression checks");
+            Check(BindingOperations.GetBinding(progress!, RangeBase.ValueProperty)?.Mode == BindingMode.OneWay,
+                "read-only Completed progress binding must be one-way");
+            Check(BindingOperations.GetBinding(progress!, RangeBase.MaximumProperty)?.Mode == BindingMode.OneWay,
+                "read-only Total progress binding must be one-way");
+            main.Show();
+            main.UpdateLayout();
+            app.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => { }));
+            typeof(MainWindow).GetField("exitRequested", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(main, true);
             main.Close();
             app.Shutdown();
             Console.WriteLine("All Windows desktop storage and dialog checks passed.");
