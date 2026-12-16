@@ -1,0 +1,82 @@
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Net.Http;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+namespace SheepAssistant.Desktop;
+
+public sealed record ReleaseInfo(Version Version, Uri Zip, Uri Hash);
+public static class ReleaseUpdate
+{
+    const string Repo = "YuanYuan-Demon/sheep-village-assistant";
+    const long MaxZip = 250L * 1024 * 1024, MaxExtract = 600L * 1024 * 1024;
+    public static Version Current => typeof(ReleaseUpdate).Assembly.GetName().Version ?? new(2,0,0);
+    static HttpClient Client() { var c = new HttpClient { Timeout = TimeSpan.FromMinutes(3) }; c.DefaultRequestHeaders.UserAgent.ParseAdd("SheepAssistant/2.0"); return c; }
+    public static async Task<ReleaseInfo?> CheckAsync(CancellationToken ct)
+    {
+        using var c = Client();
+        using var response = await c.GetAsync("https://api.github.com/repos/" + Repo + "/releases/latest", ct);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        response.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct)); var r = doc.RootElement;
+        var tag = r.GetProperty("tag_name").GetString() ?? "";
+        if (r.GetProperty("draft").GetBoolean() || r.GetProperty("prerelease").GetBoolean() || !Regex.IsMatch(tag, @"^v\d+\.\d+\.\d+$") || !Version.TryParse(tag[1..], out var v)) return null;
+        if (new Version(v.Major,v.Minor,v.Build,0) <= Current) return null;
+        Uri Asset(string name)
+        {
+            var asset = r.GetProperty("assets").EnumerateArray().Single(a => a.GetProperty("name").GetString() == name);
+            var uri = new Uri(asset.GetProperty("browser_download_url").GetString()!);
+            if (uri.AbsoluteUri != $"https://github.com/{Repo}/releases/download/{tag}/{name}") throw new InvalidDataException("发布资源地址异常");
+            return uri;
+        }
+        return new(v, Asset("SheepAssistant-win-x64.zip"), Asset("SheepAssistant-win-x64.sha256"));
+    }
+    public static async Task<string> StageAsync(ReleaseInfo release, CancellationToken ct)
+    {
+        if (!Environment.Is64BitOperatingSystem) throw new InvalidOperationException("仅支持 Windows x64 发布包");
+        using var c = Client();
+        using var hashResponse = await c.GetAsync(release.Hash, ct); hashResponse.EnsureSuccessStatusCode();
+        var expected = (await hashResponse.Content.ReadAsStringAsync(ct)).Trim();
+        if (!Regex.IsMatch(expected, @"^[0-9a-fA-F]{64}$")) throw new InvalidDataException("校验文件格式错误");
+        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SheepAssistant", "versions");
+        Directory.CreateDirectory(root);
+        var staging = Path.Combine(root, Guid.NewGuid().ToString("N")); Directory.CreateDirectory(staging);
+        var zip = staging + ".zip"; bool success = false;
+        try
+        {
+            using (var response = await c.GetAsync(release.Zip,HttpCompletionOption.ResponseHeadersRead,ct))
+            {
+                response.EnsureSuccessStatusCode(); if (response.Content.Headers.ContentLength > MaxZip) throw new InvalidDataException("更新包过大");
+                await using var source = await response.Content.ReadAsStreamAsync(ct);
+                await using var dest = File.Create(zip);
+                byte[] buffer = new byte[81920]; long total = 0; int read;
+                while ((read = await source.ReadAsync(buffer,ct)) > 0)
+                { total += read; if (total > MaxZip) throw new InvalidDataException("更新包过大"); await dest.WriteAsync(buffer.AsMemory(0,read),ct); }
+            }
+            await using (var stream = File.OpenRead(zip))
+            { if (!Convert.ToHexString(await SHA256.HashDataAsync(stream,ct)).Equals(expected,StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("更新包 SHA256 不匹配"); }
+            using (var archive = ZipFile.OpenRead(zip))
+            {
+                if (archive.Entries.Count > 5000 || archive.Entries.Sum(e => e.Length) > MaxExtract) throw new InvalidDataException("解压大小超限");
+                var prefix = Path.GetFullPath(staging) + Path.DirectorySeparatorChar;
+                foreach (var entry in archive.Entries)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var path = Path.GetFullPath(Path.Combine(staging,entry.FullName));
+                    if (!path.StartsWith(prefix,StringComparison.OrdinalIgnoreCase) || entry.FullName.Contains(':')) throw new InvalidDataException("更新包路径异常");
+                    if (entry.Name.Length == 0) { Directory.CreateDirectory(path); continue; }
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!); entry.ExtractToFile(path,false);
+                }
+            }
+            var exe = Path.Combine(staging,"SheepAssistant.exe");
+            if (!File.Exists(exe)) throw new InvalidDataException("更新包缺少程序");
+            var version = FileVersionInfo.GetVersionInfo(exe);
+            if (version.FileMajorPart != release.Version.Major || version.FileMinorPart != release.Version.Minor || version.FileBuildPart != release.Version.Build) throw new InvalidDataException("更新包版本不匹配");
+            success = true; return exe;
+        }
+        finally { File.Delete(zip); if (!success && Directory.Exists(staging)) Directory.Delete(staging,true); }
+    }
+}

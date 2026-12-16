@@ -6,7 +6,7 @@
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="5"/><RowDefinition Height="175"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <DockPanel Margin="0,0,0,12">
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-        <Button Content="定时设置" Click="ScheduleClick" x:Name="ScheduleButton"/><Button Content="历史" Click="HistoryClick"/><Button Content="保存配置" Click="SaveClick" x:Name="SaveButton"/>
+        <Button Content="后台设置" Click="BackgroundClick"/><Button Content="检查更新" Click="UpdateClick"/><Button Content="定时设置" Click="ScheduleClick" x:Name="ScheduleButton"/><Button Content="历史" Click="HistoryClick"/><Button Content="保存配置" Click="SaveClick" x:Name="SaveButton"/>
         <Button Content="离线模拟" Command="{Binding DemoCommand}" x:Name="DemoButton"/>
         <Button Content="预览队列" Command="{Binding PreviewCommand}" x:Name="PreviewButton"/>
         <ui:Button Appearance="Primary" Content="开始执行" Command="{Binding ExecuteCommand}" x:Name="ExecuteButton"/>

@@ -1,0 +1,39 @@
+name: Publish Windows release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Validate release tag and main ancestry
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_NAME -notmatch '^v\d+\.\d+\.\d+$') { throw "Invalid version tag" }
+          git merge-base --is-ancestor HEAD origin/main
+          if ($LASTEXITCODE -ne 0) { throw "Release commit must be on main" }
+          [xml]$project = Get-Content src/SheepAssistant.Desktop/SheepAssistant.Desktop.csproj
+          if ("v$($project.Project.PropertyGroup.Version)" -ne $env:GITHUB_REF_NAME) { throw "Tag and project version differ" }
+      - run: dotnet run --project tests/SheepAssistant.Tests -c Release
+      - run: dotnet run --project tests/SheepAssistant.Desktop.Tests -c Release
+      - run: dotnet publish src/SheepAssistant.Desktop -c Release -r win-x64 --self-contained true -o publish
+      - name: Archive and checksum
+        shell: pwsh
+        run: |
+          Compress-Archive -Path publish/* -DestinationPath SheepAssistant-win-x64.zip
+          (Get-FileHash SheepAssistant-win-x64.zip -Algorithm SHA256).Hash | Set-Content SheepAssistant-win-x64.sha256 -NoNewline
+      - name: Create release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME SheepAssistant-win-x64.zip SheepAssistant-win-x64.sha256 --verify-tag --generate-notes

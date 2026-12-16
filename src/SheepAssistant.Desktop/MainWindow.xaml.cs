@@ -34,6 +34,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     int modalDepth;
     readonly HashSet<Guid> loggedOut = [];
     List<string>? runLines;
+    DesktopLifecycle? lifecycle;
+    bool exitRequested;
     Point dragStart;
     TaskSpec? dragItem;
     public MainWindow()
@@ -54,6 +56,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         Accounts.ItemsSource = profiles; Accounts.SelectedIndex = 0;
         try { schedule = store.LoadSchedule(); } catch { Log("定时配置读取失败，定时运行已禁用。"); }
         timer.Tick += ScheduleTick; timer.Start();
+        Loaded += (_, _) => { lifecycle ??= new DesktopLifecycle(() => Dispatcher.Invoke(ShowFromTray), () => Dispatcher.Invoke(vm.Cancel), () => Dispatcher.Invoke(ExitFromTray)); if (Environment.GetCommandLineArgs().Contains("--tray")) Hide(); };
         UpdateState();
     }
     sealed class LabelConverter : IValueConverter
@@ -319,7 +322,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     }
     async void ScheduleTick(object? s, EventArgs e)
     {
-        if (busy || modalDepth != 0 || !configValid || pending != null || !IsLoaded || !IsVisible || !IsEnabled || schedule.DueDay(DateTime.Now) is not DateOnly day) return;
+        if (busy || modalDepth != 0 || !configValid || pending != null || !IsLoaded || !IsEnabled || schedule.DueDay(DateTime.Now) is not DateOnly day) return;
         if (consideredDay == day) return;
         // Do not start unattended work while a dialog is open or another window is active.
         if (Application.Current.Windows.OfType<Window>().Any(w => w != this && w.IsVisible)) return;
@@ -371,10 +374,45 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             }
         });
     }
+    void ShowFromTray() { Show(); if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); }
+    void ExitFromTray() { exitRequested = true; Close(); }
+    async void UpdateClick(object s, RoutedEventArgs e)
+    {
+        if (busy || !configValid) return;
+        string? next = null;
+        await Busy(async ct =>
+        {
+            var release = await ReleaseUpdate.CheckAsync(ct);
+            if (release == null) { Log("没有可用的正式更新"); return; }
+            if (Confirm("发现版本 " + release.Version + "，下载并校验后重启？旧版本文件保留。", "软件更新") != MessageBoxResult.Yes) return;
+            next = await ReleaseUpdate.StageAsync(release,ct); Log("更新下载及校验完成");
+        });
+        if (next == null) return;
+        if (!Apply() || !TrySave()) { Log("配置未保存，不启动新版"); return; }
+        try
+        {
+            var info = new ProcessStartInfo(next) { UseShellExecute = false };
+            info.ArgumentList.Add("--wait-for-pid"); info.ArgumentList.Add(Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+            Process.Start(info); exitRequested = true; Close();
+        }
+        catch (Exception ex) { Error(ex); }
+    }
+    void BackgroundClick(object s, RoutedEventArgs e)
+    {
+        var dialog = new Window { Owner = this, Title = "后台设置", Width = 420, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var p = new StackPanel { Margin = new Thickness(20) }; dialog.Content = p;
+        var startup = new CheckBox { Content = "登录 Windows 时启动到系统托盘" };
+        try { startup.IsChecked = DesktopLifecycle.AutoStart; } catch (Exception ex) { Error(ex); }
+        p.Children.Add(startup); p.Children.Add(new TextBlock { Text = "关闭窗口仅隐藏至托盘；通过托盘菜单退出。后台仍可按授权的每日计划运行。", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,10,0,10) });
+        var save = new Button { Content = "保存" }; p.Children.Add(save);
+        save.Click += (_,_) => { try { DesktopLifecycle.SetAutoStart(startup.IsChecked == true); dialog.Close(); } catch(Exception ex) { Error(ex); } };
+        dialog.ShowDialog();
+    }
     void OnClosing(object? s, CancelEventArgs e)
     {
-        if (busy) { e.Cancel = true; vm.Cancel(); Log("请在停止完成后关闭窗口"); return; }
+        if (!exitRequested) { e.Cancel = true; Hide(); return; }
+        if (busy) { e.Cancel = true; exitRequested = false; vm.Cancel(); Log("请在停止完成后从托盘退出"); return; }
         if (configValid && !TrySave() && Confirm("配置未保存，仍然退出？", "确认") != MessageBoxResult.Yes) { e.Cancel = true; return; }
-        timer.Stop(); ClearPending(); sessions.Dispose();
+        timer.Stop(); ClearPending(); sessions.Dispose(); lifecycle?.Dispose();
     }
 }
