@@ -10,7 +10,7 @@ static class TaskParity
         var cfg = new FriendTasks.Rules(1000,600,7,.1);
         var opts = new TaskOptions { Strategy = Strategy.HighLevel };
         FriendTasks.Offer? Quote(int mins,string owner="other",int cold=0,bool allowed=true) =>
-            FriendTasks.Quote(Obj(("level",60),("power",100),("can_catch",allowed),("catch_by",Obj(("uid",owner),("time",Now.AddMinutes(-mins)),("cold_time",Now.AddMilliseconds(cold)))),"me",Now,cfg,opts);
+            FriendTasks.Quote(Obj(("level",60),("power",100),("can_catch",allowed),("catch_by",Obj(("uid",owner),("time",Now.AddMinutes(-mins)),("cold_time",Now.AddMilliseconds(cold))))),"me",Now,cfg,opts);
         Check(Quote(599)==null && Quote(600)?.Cost==6700 && Quote(999,"me")==null && Quote(999,allowed:false)==null,"protection and takeover");
         Check(Quote(1000)?.Cost==670 && Quote(1000,"me",1)==null && Quote(1000,"me",0)?.Cost==670,"expiry and cooldown");
         foreach (var (strategy,expected) in new[] { (Strategy.HighLevel,new[]{"b","a","d"}),(Strategy.LowLevel,new[]{"c","a","d"}),(Strategy.DiscountOnly,new[]{"a","d","c"}) })
