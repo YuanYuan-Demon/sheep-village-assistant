@@ -32,7 +32,8 @@ static class Program
             Check(Directory.GetFiles(store.HistoryFolder, "*.json").Length == 1, "history persistence");
             Check(store.LoadAutoCheck(),"automatic version check default");
             store.SaveAutoCheck(false); Check(!store.LoadAutoCheck(),"version check opt out");
-            Check(ReleaseUpdate.IsNewer(new Version(2,1,0),new Version(2,0,0,0)) && !ReleaseUpdate.IsNewer(new Version(2,0,0),new Version(2,0,0,0)), "version comparison");
+            Check(ReleaseUpdate.Current == new Version(1,0,0,0), "application version is 1.0.0");
+            Check(ReleaseUpdate.IsNewer(new Version(1,1,0),new Version(1,0,0,0)) && !ReleaseUpdate.IsNewer(new Version(1,0,0),new Version(1,0,0,0)), "version comparison");
             Check(ReleaseUpdate.SafeEntryPath(dir,"bin/SheepAssistant.exe").StartsWith(dir), "valid update path");
             bool rejected = false; try { ReleaseUpdate.SafeEntryPath(dir,"../evil.exe"); } catch (InvalidDataException) { rejected = true; }
             Check(rejected,"update traversal rejected");
