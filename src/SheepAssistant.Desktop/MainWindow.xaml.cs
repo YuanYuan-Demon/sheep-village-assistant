@@ -136,7 +136,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         if (selected.ExpectedUid.Length > 0 && selected.Username != user) { Log("已绑定的账号不可修改用户名，请新增配置。"); return false; }
         if (selected.Username != user)
         {
-            try { store.Forget(selected.Id); } catch { Log("旧密码无法清除，未修改账号"); return false; }
+            try { store.Forget(selected.Id); store.ClearBrowser(selected.Id); } catch { Log("旧登录资料无法清除，未修改账号"); return false; }
             sessions.Detach(selected.Id); ClearPending(); Remember.IsChecked = false;
         }
         selected.Name = name; selected.Username = user; Accounts.Items.Refresh(); return true;
@@ -158,7 +158,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         if (!configValid || selected == null || Confirm("删除该配置、会话和已保存的密码？", "确认") != MessageBoxResult.Yes) return;
         var p = selected;
-        try { store.Forget(p.Id); sessions.Detach(p.Id); profiles.Remove(p); Accounts.SelectedIndex = profiles.Count > 0 ? 0 : -1; TrySave(); } catch (Exception ex) { Error(ex); }
+        try { store.Forget(p.Id); store.ClearBrowser(p.Id); sessions.Detach(p.Id); profiles.Remove(p); Accounts.SelectedIndex = profiles.Count > 0 ? 0 : -1; TrySave(); } catch (Exception ex) { Error(ex); }
     }
     void MoveAccount(int delta)
     {
@@ -233,6 +233,38 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             catch { form.Dispose(); throw; }
         });
     }
+    async Task<bool> BindVerifiedAsync(AccountProfile p, IGameSession session, CancellationToken ct)
+    {
+        var (uid, name) = await sessions.IdentifyAsync(session, ct);
+        if (p.ExpectedUid.Length > 0 && uid != p.ExpectedUid) throw new InvalidDataException("角色 UID 与配置不符，登录未切换");
+        if (profiles.Any(x => x.Id != p.Id && x.ExpectedUid == uid)) throw new InvalidDataException("此角色已绑定其他账号");
+        if (p.ExpectedUid.Length == 0 && Confirm($"确认绑定角色 {name}（UID {uid}）？", "核对角色") != MessageBoxResult.Yes) return false;
+        ct.ThrowIfCancellationRequested(); var previous = p.ExpectedUid; p.ExpectedUid = uid;
+        if (!TrySave()) { p.ExpectedUid = previous; throw new InvalidOperationException("无法保存 UID，未建立会话"); }
+        sessions.Attach(p, session, uid); loggedOut.Remove(p.Id); Username.IsReadOnly = true;
+        Log("登录成功 · " + name + " · UID " + uid); return true;
+    }
+    async void BrowserLoginClick(object s, RoutedEventArgs e)
+    {
+        if (busy || !Apply() || selected == null || !TrySave()) return;
+        var p = selected; ClearPending(); Password.Clear();
+        await Busy(async ct =>
+        {
+            var dialog = new BrowserLoginWindow(store.BrowserFolder(p.Id)) { Owner = this };
+            using var cancel = ct.Register(() => Dispatcher.BeginInvoke(new Action(() => { if (dialog.IsVisible) dialog.Close(); })));
+            if (dialog.ShowDialog() != true || dialog.Session is not IGameSession session) return;
+            bool attached = false;
+            try { attached = await BindVerifiedAsync(p,session,ct); }
+            finally { if (!attached) session.Dispose(); }
+        });
+    }
+    void ClearBrowserClick(object s, RoutedEventArgs e)
+    {
+        if (busy || selected == null || Confirm("清除此账号的专属浏览器资料及当前会话？下次需重新登录。", "清除浏览器登录") != MessageBoxResult.Yes) return;
+        sessions.Detach(selected.Id); loggedOut.Add(selected.Id); ClearPending(); UpdateIdentity();
+        try { store.ClearBrowser(selected.Id); Log("专属浏览器资料已清除"); }
+        catch { Log("浏览器资料尚未释放，请关闭助手后重试清除"); }
+    }
     async void Login(object s, RoutedEventArgs e)
     {
         if (busy || selected == null || pending == null || pendingId != selected.Id || pendingUser != Username.Text.Trim())
@@ -248,16 +280,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 try
                 {
                     session = await form.LoginAsync(p.Username, password, code, ct);
-                    var (uid, name) = await sessions.IdentifyAsync(session, ct);
-                    if (p.ExpectedUid.Length > 0 && uid != p.ExpectedUid) throw new InvalidDataException("角色 UID 与配置不符，登录未切换");
-                    if (profiles.Any(x => x.Id != p.Id && x.ExpectedUid == uid)) throw new InvalidDataException("此角色已绑定其他账号");
-                    if (p.ExpectedUid.Length == 0 && Confirm($"确认绑定角色 {name}（UID {uid}）？", "核对角色") != MessageBoxResult.Yes) return;
-                    ct.ThrowIfCancellationRequested(); var previous = p.ExpectedUid; p.ExpectedUid = uid;
-                    if (!TrySave()) { p.ExpectedUid = previous; throw new InvalidOperationException("无法保存 UID，未建立会话"); }
-                    sessions.Attach(p, session, uid); loggedOut.Remove(p.Id); session = null; Username.IsReadOnly = true;
+                    if (!await BindVerifiedAsync(p,session,ct)) return;
+                    session = null;
                     try { if (remember) store.Remember(p, password); else store.Forget(p.Id); }
                     catch { Log("登录成功，但密码保存或清除失败。"); }
-                    Log("登录成功 · " + name + " · UID " + uid);
                 }
                 finally { session?.Dispose(); }
             }

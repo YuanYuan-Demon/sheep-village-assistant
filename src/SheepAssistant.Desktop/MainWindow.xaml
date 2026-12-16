@@ -47,7 +47,7 @@
               <Image x:Name="CaptchaImage" Width="108" Height="36" Stretch="Uniform" Margin="4"/>
               <TextBox x:Name="Captcha" Width="82" ToolTip="验证码"/>
               <Button Content="登录并核对角色" Click="Login"/>
-              <Button Content="退出登录" Click="Logout"/>
+              <Button Content="浏览器登录" Click="BrowserLoginClick"/><Button Content="清除浏览器登录" Click="ClearBrowserClick"/><Button Content="退出登录" Click="Logout"/>
             </WrapPanel>
             <TextBlock Text="每个账号使用独立会话；首次登录需确认角色 UID。验证码由用户输入，已验证的会话可自动切换。" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,4"/>
           </StackPanel>

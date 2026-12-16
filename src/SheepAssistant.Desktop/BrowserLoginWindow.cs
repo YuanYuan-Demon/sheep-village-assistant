@@ -1,0 +1,86 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
+using SheepAssistant.Core;
+
+namespace SheepAssistant.Desktop;
+
+// Dedicated Edge WebView2 data directory; never reads the user's ordinary browser profile.
+public sealed class BrowserLoginWindow : Wpf.Ui.Controls.FluentWindow
+{
+    readonly WebView2 browser = new();
+    readonly TextBlock status = new() { Text = "正在初始化浏览器…", TextWrapping = TextWrapping.Wrap };
+    readonly Button connect = new() { Content = "登录完成，连接游戏", IsEnabled = false };
+    readonly Button home = new() { Content = "返回论坛", IsEnabled = false };
+    readonly CancellationTokenSource lifetime = new();
+    readonly string folder;
+    bool closed, connecting;
+    public IGameSession? Session { get; private set; }
+    public BrowserLoginWindow(string profileFolder)
+    {
+        folder = profileFolder;
+        Title = "羊友论坛 · 浏览器登录"; Width = 1040; Height = 760; MinWidth = 620; MinHeight = 500;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        var layout = new DockPanel { Margin = new Thickness(12) }; Content = layout;
+        var top = new StackPanel { Margin = new Thickness(0,0,0,8) };
+        top.Children.Add(new TextBlock { Text = "在论坛页面手动登录，包括验证码或安全提问。仅使用此账号专属浏览器资料，登录后点击连接游戏。论坛 Cookie 可能由浏览器保留，可在助手内清除。", TextWrapping = TextWrapping.Wrap });
+        var bar = new WrapPanel(); bar.Children.Add(home); bar.Children.Add(connect);
+        var cancel = new Button { Content = "取消" }; cancel.Click += (_,_) => Close(); bar.Children.Add(cancel);
+        top.Children.Add(bar); top.Children.Add(status); DockPanel.SetDock(top,Dock.Top); layout.Children.Add(top); layout.Children.Add(browser);
+        home.Click += (_,_) => browser.CoreWebView2?.Navigate(BrowserCookies.Forum.AbsoluteUri);
+        connect.Click += async (_,_) => await ConnectAsync();
+        Loaded += async (_,_) => await InitializeAsync();
+        Closed += (_,_) => { closed = true; lifetime.Cancel(); browser.Dispose(); };
+    }
+    async Task InitializeAsync()
+    {
+        try
+        {
+            var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: folder);
+            if (closed) return;
+            await browser.EnsureCoreWebView2Async(environment);
+            if (closed) return;
+            var core = browser.CoreWebView2;
+            core.Settings.IsPasswordAutosaveEnabled = false;
+            core.Settings.IsGeneralAutofillEnabled = false;
+            core.Settings.AreDevToolsEnabled = false;
+            core.NavigationStarting += (_, e) =>
+            {
+                if (!Uri.TryCreate(e.Uri,UriKind.Absolute,out var uri) || !BrowserCookies.IsAllowedPage(uri))
+                { e.Cancel = true; status.Text = "已阻止跳转至非论坛或游戏站点"; }
+            };
+            core.NewWindowRequested += (_, e) =>
+            {
+                e.Handled = true;
+                if (Uri.TryCreate(e.Uri,UriKind.Absolute,out var uri) && BrowserCookies.IsAllowedPage(uri)) core.Navigate(uri.AbsoluteUri);
+            };
+            core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
+            core.DownloadStarting += (_, e) => e.Cancel = true;
+            core.Navigate(BrowserCookies.Forum.AbsoluteUri);
+            home.IsEnabled = connect.IsEnabled = true; status.Text = "请登录论坛，再点击连接游戏。";
+        }
+        catch { if (!closed) status.Text = "无法初始化 Edge WebView2，请安装 WebView2 Runtime 或使用密码登录。"; }
+    }
+    async Task ConnectAsync()
+    {
+        if (connecting || closed || browser.CoreWebView2 == null) return;
+        connecting = true; connect.IsEnabled = home.IsEnabled = false; status.Text = "正在验证论坛及游戏会话…";
+        IGameSession? session = null;
+        try
+        {
+            // Read only this app-created browser context. Filter to the two game origins.
+            var cookies = await browser.CoreWebView2.CookieManager.GetCookiesAsync("");
+            if (closed) return;
+            var jar = BrowserCookies.Import(cookies.Select(c => c.ToSystemNetCookie()));
+            using var login = new ForumLogin(jar);
+            session = await login.ResumeAsync(lifetime.Token);
+            lifetime.Token.ThrowIfCancellationRequested();
+            Session = session; session = null; DialogResult = true;
+        }
+        catch (OperationCanceledException) { }
+        catch { if (!closed) status.Text = "未能连接游戏。请确认论坛已登录，必要时进入游戏入口后再试。"; }
+        finally { session?.Dispose(); connecting = false; if (!closed) connect.IsEnabled = home.IsEnabled = true; }
+    }
+}

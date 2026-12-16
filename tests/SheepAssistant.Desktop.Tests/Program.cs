@@ -50,6 +50,10 @@ static class Program
                 Check(dialog.Content != null && dialog.Result == null, "task dialog constructed");
                 dialog.Close();
             }
+            var browserFolder = store.BrowserFolder(profile.Id);
+            Directory.CreateDirectory(browserFolder); File.WriteAllText(Path.Combine(browserFolder,"fake"),"not a credential");
+            Check(browserFolder != store.BrowserFolder(Guid.NewGuid()),"isolated browser storage");
+            store.ClearBrowser(profile.Id); Check(!Directory.Exists(browserFolder),"browser profile cleanup");
             var main = new MainWindow(store);
             Check(main.DataContext is MainViewModel && main.Content != null, "Fluent main window XAML and view model constructed");
             main.Close();

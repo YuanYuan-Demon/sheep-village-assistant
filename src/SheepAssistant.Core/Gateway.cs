@@ -105,7 +105,11 @@ public sealed class ForumLogin : IDisposable
     static readonly Uri Origin = new("https://www.tdsheepvillage.com/");
     static readonly Uri Home = new(Origin, "forum.php");
     static readonly Uri Login = new(Origin, "member.php?mod=logging&action=login");
-    readonly HttpClient client = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = true, CookieContainer = new CookieContainer(), AutomaticDecompression = DecompressionMethods.All }) { Timeout = Timeout.InfiniteTimeSpan };
+    readonly HttpClient client;
+    public ForumLogin(CookieContainer? cookies = null, HttpMessageHandler? testTransport = null)
+    {
+        client = new HttpClient(testTransport ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = true, CookieContainer = cookies ?? new CookieContainer(), AutomaticDecompression = DecompressionMethods.All }) { Timeout = Timeout.InfiniteTimeSpan };
+    }
     string hash = "", challenge = "";
     Uri? action;
     bool submitted, handedOff;
@@ -185,8 +189,13 @@ public sealed class ForumLogin : IDisposable
         req.Headers.Referrer = Login; req.Headers.TryAddWithoutValidation("Origin", Origin.GetLeftPart(UriPartial.Authority));
         var post = await Request(req, 20000, 2000000, stop);
         if (post.Status is not (200 or 302 or 303)) throw new InvalidDataException("论坛未接受登录请求");
+        return await ResumeAsync(stop);
+    }
+    public async Task<IGameSession> ResumeAsync(CancellationToken stop)
+    {
+        if (handedOff) throw new InvalidOperationException("当前登录会话已使用");
         var html = await Page(Home, stop);
-        if (!Regex.IsMatch(html, "<a\\b[^>]*href=[\"'][^\"']*action=logout", RegexOptions.IgnoreCase)) throw new InvalidDataException("论坛未确认登录，请检查账号、密码和验证码");
+        if (!Regex.IsMatch(html, "<a\\b[^>]*href=[\"'][^\"']*action=logout", RegexOptions.IgnoreCase)) throw new InvalidDataException("论坛未确认登录，请检查登录状态；安全提问可使用浏览器登录");
         var gateway = GatewayConfig.Parse(await Page(GatewayConfig.Game, stop));
         var session = new RpcSession(gateway, async (bytes, method, attempt, ct) =>
         {

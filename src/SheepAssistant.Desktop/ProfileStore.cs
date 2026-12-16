@@ -12,6 +12,8 @@ public sealed class ProfileStore
     string AutoCheckFile => Path.Combine(folder,"auto-check.json");
     public bool LoadAutoCheck() => !File.Exists(AutoCheckFile) || JsonSerializer.Deserialize<bool>(File.ReadAllBytes(AutoCheckFile));
     public void SaveAutoCheck(bool value) => Write(AutoCheckFile,JsonSerializer.SerializeToUtf8Bytes(value));
+    public string BrowserFolder(Guid id) => Path.Combine(folder,"browser",id.ToString("N"));
+    public void ClearBrowser(Guid id) { var path = BrowserFolder(id); if (Directory.Exists(path)) Directory.Delete(path,true); }
     public string HistoryFolder => Path.Combine(folder, "history");
     string ScheduleFile => Path.Combine(folder, "schedule.json");
     public DailySchedule LoadSchedule() => File.Exists(ScheduleFile)

@@ -101,6 +101,15 @@ customSessions.Attach(custom, new DemoSession(custom.ExpectedUid), custom.Expect
 var extension = new ExampleHandler(); var updates = new List<QueueProgress>();
 await new QueueRunner(customSessions, new TaskRegistry([extension])).RunAsync([custom], false, _ => {}, ct, updates.Add);
 Check(extension.Ran && updates.Last().Completed == 1 && updates.Last().Phase == QueuePhase.TaskCompleted, "extension dispatch and progress");
+Check(BrowserCookies.IsAllowedPage(BrowserCookies.Forum) && BrowserCookies.IsAllowedPage(GatewayConfig.Game), "browser origins");
+Check(!BrowserCookies.IsAllowedPage(new Uri("http://www.tdsheepvillage.com/")) && !BrowserCookies.IsAllowedPage(new Uri("https://www.tdsheepvillage.com.evil.example/")) && !BrowserCookies.IsAllowedPage(new Uri("https://www.tdsheepvillage.com:444/")), "browser rejects unexpected origin");
+var jar = BrowserCookies.Import([
+    new System.Net.Cookie("forum","fake","/","www.tdsheepvillage.com") { Secure = true, HttpOnly = true },
+    new System.Net.Cookie("shared","fake","/",".tdsheepvillage.com") { Secure = true },
+    new System.Net.Cookie("foreign","fake","/","example.org")
+]);
+Check(jar.GetCookies(BrowserCookies.Forum)["forum"] != null && jar.GetCookies(GatewayConfig.Game)["forum"] == null, "browser cookie host isolation");
+Check(jar.GetCookies(GatewayConfig.Game)["shared"] != null && jar.GetCookies(new Uri("https://example.org/")).Count == 0, "browser cookie origin filter");
 Console.WriteLine("All offline regression checks passed.");
 sealed class ExampleHandler : ITaskHandler
 {
