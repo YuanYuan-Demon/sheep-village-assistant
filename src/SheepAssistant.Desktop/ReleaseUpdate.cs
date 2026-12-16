@@ -13,8 +13,8 @@ public static class ReleaseUpdate
 {
     const string Repo = "YuanYuan-Demon/sheep-village-assistant";
     const long MaxZip = 250L * 1024 * 1024, MaxExtract = 600L * 1024 * 1024;
-    public static Version Current => typeof(ReleaseUpdate).Assembly.GetName().Version ?? new(2,0,0);
-    static HttpClient Client() { var c = new HttpClient { Timeout = TimeSpan.FromMinutes(3) }; c.DefaultRequestHeaders.UserAgent.ParseAdd("SheepAssistant/2.0"); return c; }
+    public static Version Current => typeof(ReleaseUpdate).Assembly.GetName().Version ?? new(1,0,0);
+    static HttpClient Client() { var c = new HttpClient { Timeout = TimeSpan.FromMinutes(3) }; c.DefaultRequestHeaders.UserAgent.ParseAdd("SheepAssistant/1.0"); return c; }
     public static async Task<ReleaseInfo?> CheckAsync(CancellationToken ct)
     {
         using var c = Client();
