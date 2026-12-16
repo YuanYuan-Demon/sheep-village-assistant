@@ -26,6 +26,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     ForumLogin? pending;
     Guid pendingId;
     string pendingUser = "";
+    string? filledUsername;
     bool busy => vm.IsBusy;
     bool configValid { get => vm.ConfigValid; set => vm.ConfigValid = value; }
     DailySchedule schedule = new();
@@ -120,12 +121,12 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         if (busy) return;
         if (!CommitTasks()) { Log("请先修正任务参数"); Accounts.SelectedItem = selected; return; }
-        ClearPending(); Password.Clear(); Remember.IsChecked = false;
+        ClearPending(); Password.Clear(); Remember.IsChecked = false; filledUsername = null;
         selected = Accounts.SelectedItem as AccountProfile;
         ProfileName.Text = selected?.Name ?? ""; Username.Text = selected?.Username ?? "";
         Username.IsReadOnly = selected?.ExpectedUid.Length > 0;
         Tasks.ItemsSource = selected?.Tasks;
-        if (selected != null) try { var secret = store.Restore(selected); if (secret != null) { Password.Password = secret; Remember.IsChecked = true; } } catch { Log("已保存密码无法解密，可手动输入。"); }
+        if (selected != null) try { var secret = store.Restore(selected); if (secret != null) { Password.Password = secret; filledUsername = selected.Username; Remember.IsChecked = true; } } catch { Log("已保存密码无法解密，可手动输入。"); }
         UpdateIdentity(); UpdateState();
     }
     bool Apply()
@@ -290,6 +291,29 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         });
     }
     void Logout(object s, RoutedEventArgs e) { if (selected != null) { sessions.Detach(selected.Id); loggedOut.Add(selected.Id); ClearPending(); Password.Clear(); UpdateIdentity(); Log("已退出当前账号会话，本次启动期间不再自动恢复该账号"); } }
+    void UsernameChanged(object s, TextChangedEventArgs e)
+    {
+        if (filledUsername != null && Username.Text.Trim() != filledUsername) { filledUsername = null; Password.Clear(); }
+    }
+    void RememberClick(object s,RoutedEventArgs e)
+    {
+        if (Remember.IsChecked == true || selected == null) return;
+        try { store.Forget(selected.Id); Log("已取消记住密码并删除本机副本"); }
+        catch (Exception ex) { Error(ex); }
+    }
+    void ImportLegacyClick(object s,RoutedEventArgs e)
+    {
+        if (busy || selected == null || selected.ExpectedUid.Length > 0) { Log("请选择尚未绑定 UID 的账号配置"); return; }
+        if (!File.Exists(ProfileStore.LegacyFile)) { Log("未找到旧版 forum.bin"); return; }
+        if (Confirm("读取当前 Windows 用户的旧版加密凭据并填入登录框？不会自动登录或删除旧文件。","导入旧版凭据") != MessageBoxResult.Yes) return;
+        try
+        {
+            var (user,password) = ProfileStore.ReadLegacy(ProfileStore.LegacyFile);
+            Username.Text = user; Password.Password = password; filledUsername = user;
+            Remember.IsChecked = false; ClearPending(); Log("旧版凭据已填入，请获取验证码并核对角色");
+        }
+        catch { Log("无法读取旧版凭据，请手动输入"); }
+    }
     void ForgetPassword(object s, RoutedEventArgs e)
     {
         if (selected == null) return;

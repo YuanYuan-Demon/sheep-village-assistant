@@ -35,14 +35,14 @@
             <TextBlock Text="账号与登录" FontSize="16" FontWeight="Bold"/>
             <WrapPanel Margin="0,7,0,0">
               <TextBlock Text="配置名"/><TextBox x:Name="ProfileName" Width="140"/>
-              <TextBlock Text="论坛账号"/><TextBox x:Name="Username" Width="190"/>
+              <TextBlock Text="论坛账号"/><TextBox x:Name="Username" Width="190" TextChanged="UsernameChanged"/>
               <Button Content="应用账号信息" Click="ApplyProfile"/>
               <TextBlock x:Name="Identity" Margin="10,0" Foreground="#2167AE"/>
             </WrapPanel>
             <WrapPanel>
               <TextBlock Text="密码"/><PasswordBox x:Name="Password" Width="155"/>
-              <CheckBox x:Name="Remember" Content="记住密码" Margin="8,0" VerticalAlignment="Center"/>
-              <Button Content="清除密码" Click="ForgetPassword"/>
+              <CheckBox x:Name="Remember" Click="RememberClick" Content="记住密码" Margin="8,0" VerticalAlignment="Center"/>
+              <Button Content="导入旧版凭据" Click="ImportLegacyClick"/><Button Content="清除密码" Click="ForgetPassword"/>
               <Button Content="恢复已保存账号" Click="RestoreAccountsClick"/><Button Content="获取验证码" Click="PrepareLogin"/>
               <Image x:Name="CaptchaImage" Width="108" Height="36" Stretch="Uniform" Margin="4"/>
               <TextBox x:Name="Captcha" Width="82" ToolTip="验证码"/>

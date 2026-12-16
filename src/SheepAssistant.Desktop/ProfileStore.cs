@@ -14,6 +14,22 @@ public sealed class ProfileStore
     public void SaveAutoCheck(bool value) => Write(AutoCheckFile,JsonSerializer.SerializeToUtf8Bytes(value));
     public string BrowserFolder(Guid id) => Path.Combine(folder,"browser",id.ToString("N"));
     public void ClearBrowser(Guid id) { var path = BrowserFolder(id); if (Directory.Exists(path)) Directory.Delete(path,true); }
+    public static string LegacyFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SheepAssistant","forum.bin");
+    public static (string Username,string Password) ReadLegacy(string path)
+    {
+        if (new FileInfo(path).Length > 65536) throw new InvalidDataException("旧版凭据文件过大");
+        var plain = ProtectedData.Unprotect(File.ReadAllBytes(path),null,DataProtectionScope.CurrentUser);
+        try
+        {
+            int pos = Array.IndexOf(plain,(byte)'\n');
+            if (pos < 1 || pos >= plain.Length - 1) throw new InvalidDataException("旧版凭据格式异常");
+            var utf = new System.Text.UTF8Encoding(false,true);
+            var user = utf.GetString(plain,0,pos); var password = utf.GetString(plain,pos+1,plain.Length-pos-1);
+            if (string.IsNullOrWhiteSpace(user) || user.Any(char.IsControl) || password.Length == 0) throw new InvalidDataException("旧版凭据格式异常");
+            return (user,password);
+        }
+        finally { CryptographicOperations.ZeroMemory(plain); }
+    }
     public string HistoryFolder => Path.Combine(folder, "history");
     string ScheduleFile => Path.Combine(folder, "schedule.json");
     public DailySchedule LoadSchedule() => File.Exists(ScheduleFile)

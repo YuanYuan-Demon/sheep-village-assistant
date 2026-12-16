@@ -1,0 +1,95 @@
+using SheepAssistant.Core;
+using static SheepAssistant.Core.Amf;
+using static SheepAssistant.Core.Data;
+static class TaskParity
+{
+    static void Check(bool ok,string label) { if (!ok) throw new Exception(label); }
+    static readonly DateTimeOffset Now = DateTimeOffset.Parse("2026-12-16T00:00:00Z");
+    public static async Task RunAsync()
+    {
+        var cfg = new FriendTasks.Rules(1000,600,7,.1);
+        var opts = new TaskOptions { Strategy = Strategy.HighLevel };
+        FriendTasks.Offer? Quote(int mins,string owner="other",int cold=0,bool allowed=true) =>
+            FriendTasks.Quote(Obj(("level",60),("power",100),("can_catch",allowed),("catch_by",Obj(("uid",owner),("time",Now.AddMinutes(-mins)),("cold_time",Now.AddMilliseconds(cold)))),"me",Now,cfg,opts);
+        Check(Quote(599)==null && Quote(600)?.Cost==6700 && Quote(999,"me")==null && Quote(999,allowed:false)==null,"protection and takeover");
+        Check(Quote(1000)?.Cost==670 && Quote(1000,"me",1)==null && Quote(1000,"me",0)?.Cost==670,"expiry and cooldown");
+        foreach (var (strategy,expected) in new[] { (Strategy.HighLevel,new[]{"b","a","d"}),(Strategy.LowLevel,new[]{"c","a","d"}),(Strategy.DiscountOnly,new[]{"a","d","c"}) })
+        {
+            using var scenario = new Scenario();
+            scenario.Friends["c"]["power"] = 140; scenario.Friends["d"]["level"] = 70;
+            await scenario.Run(new() { Strategy = strategy, Budget=20000,MinPower=0 },TaskKind.Workers);
+            Check(scenario.Hired.SequenceEqual(expected),"strategy order "+strategy);
+        }
+        using (var scenario = new Scenario())
+        {
+            scenario.Spy.AddRange(["a","me","stranger"]);
+            var r = await scenario.Run(new());
+            Check(r.Hires==2 && r.Wolves==2 && scenario.Maps.Count==3 && scenario.Hired.SequenceEqual(new[]{"a","d"}),"dedup and combined visit");
+        }
+        using (var scenario = new Scenario { Slots=0 })
+        {
+            var r = await scenario.Run(new(),execute:false);
+            Check(r.Hires==0 && r.Wolves==2 && scenario.Maps.Count==0 && scenario.Visits.Count==0,"full preview read only");
+        }
+        foreach(var opt in new[]{new TaskOptions{Budget=700},new TaskOptions{Reserve=19300}})
+        {
+            using var scenario = new Scenario(); var r=await scenario.Run(opt);
+            Check(r.Hires==1 && r.Silver==690 && r.Wolves==2 && scenario.Hired.Single()=="d","budget and reserve");
+        }
+        using (var scenario = new Scenario { Rate=.2 })
+        {
+            var r=await scenario.Run(new()); Check(r.Hires==0 && r.Wolves==2,"discount rate changed");
+        }
+        using (var scenario = new Scenario())
+        {
+            scenario.OnMap = id => { if(id=="a") scenario.Friends["a"]["catch_by"]=scenario.Friends["b"]["catch_by"]; };
+            var r=await scenario.Run(new(){MinPower=0,Budget=20000});
+            Check(!scenario.Hired.Contains("a") && r.Wolves==2,"price changed after map");
+        }
+        using (var scenario = new Scenario())
+        {
+            scenario.Friends["b"]["level"]=20;
+            await scenario.Run(new(){Strategy=Strategy.LowLevel,MinPower=0,MaxHires=1,MaxWolves=1});
+            Check(scenario.Hired.Single()=="b" && scenario.Visits.Single()=="a","wolf ranking independent");
+        }
+        using (var scenario = new Scenario())
+        {
+            scenario.OnMap=id=> { if(id=="a") throw new ReadFailure("mock read failure"); };
+            var r=await scenario.Run(new(),TaskKind.Wolves);
+            Check(r.Wolves==1 && r.Skipped==1 && scenario.Visits.Single()=="c","read failure skips target");
+        }
+    }
+    sealed class Scenario : IGameSession
+    {
+        public long Slots=3;
+        public double Rate=.1;
+        public List<object?> Spy=["a","c"];
+        public List<string> Hired=[],Maps=[],Visits=[];
+        public Action<string>? OnMap;
+        public Dictionary<string,Dictionary<string,object?>> Friends = new()
+        {
+            ["a"]=Friend("a",70,112),["b"]=Friend("b",80,125),["c"]=Friend("c",55,95),["d"]=Friend("d",60,103)
+        };
+        static Dictionary<string,object?> Friend(string id,int lvl,int power) => Obj(("uid",id),("level",lvl),("power",power),("can_catch",true),("catch_by",id=="b"?Obj(("uid","other"),("time",Now.AddMinutes(-630))):Obj()));
+        Dictionary<string,object?> Roster()=>Obj(("slaves",Hired.ToDictionary(x=>x,x=>(object?)Obj())));
+        public Task<TaskResult> Run(TaskOptions opts,TaskKind kind=TaskKind.Both,bool execute=true) => FriendTasks.RunAsync(this,"me",new TaskSpec{Kind=kind,Options=opts},execute,_=>{},default);
+        public Task<Reply> CallAsync(string method,Dictionary<string,object?>? args,CancellationToken stop)
+        {
+            stop.ThrowIfCancellationRequested(); args??=Obj(); string id=Id(args.Get("uid"));
+            object data;
+            switch(method)
+            {
+                case "sys.get_config": data=Obj(("system_simple",Obj(("slave_full_time",1000),("slave_catch_time",600),("slave_friend_price",7),("slave_friend_free_price",Rate))));break;
+                case "user.get": data=id.Length>0?Friends[id]:Obj(("uid","me"),("gold",20000),("slave_max",Slots),("visit_fids",Spy.ToList()));break;
+                case "user.get_friends": data=Friends.Values.Cast<object?>().Concat([Friends["a"]]).ToList();break;
+                case "user.get_slaves": data=Roster();break;
+                case "user.get_umap": Maps.Add(id); OnMap?.Invoke(id); data=Obj();break;
+                case "user.catch_slave": Hired.Add(Id(args.Get("slave_id")));data=Roster();break;
+                case "user.visit_friend": var fid=Id(args.Get("fid"));Visits.Add(fid);Spy.RemoveAll(x=>Equals(x,fid));data=Obj();break;
+                default:throw new InvalidOperationException(method);
+            }
+            return Task.FromResult(new Reply(data,Now));
+        }
+        public void Dispose(){}
+    }
+}

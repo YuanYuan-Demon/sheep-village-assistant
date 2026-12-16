@@ -112,6 +112,7 @@ Check(jar.GetCookies(BrowserCookies.Forum)["forum"] != null && jar.GetCookies(Ga
 Check(jar.GetCookies(GatewayConfig.Game)["shared"] != null && jar.GetCookies(new Uri("https://example.org/")).Count == 0, "browser cookie origin filter");
 // Migrate the original forum form checks using a local fake HTTP transport.
 await ForumRegression.RunAsync();
+await TaskParity.RunAsync();
 Console.WriteLine("All offline regression checks passed.");
 sealed class ExampleHandler : ITaskHandler
 {

@@ -20,6 +20,9 @@ static class Program
             Check(store.Restore(profile) == "fake-password", "DPAPI roundtrip");
             Check(store.Restore(profile with { Username = "other" }) == null, "credential account binding");
             store.Forget(profile.Id); Check(store.Restore(profile) == null, "forget credential");
+            var legacy = Path.Combine(dir,"forum.bin");
+            File.WriteAllBytes(legacy,System.Security.Cryptography.ProtectedData.Protect(System.Text.Encoding.UTF8.GetBytes("old-user\nold-password"),null,System.Security.Cryptography.DataProtectionScope.CurrentUser));
+            Check(ProfileStore.ReadLegacy(legacy) == ("old-user","old-password") && File.Exists(legacy),"legacy DPAPI import leaves source intact");
             var schedule = new DailySchedule { Enabled = true, At = new TimeOnly(23, 58), RestoreSavedAccounts = true };
             store.SaveSchedule(schedule); Check(store.LoadSchedule() == schedule, "schedule roundtrip");
             var day = new DateOnly(2026,12,16);
