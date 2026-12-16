@@ -76,6 +76,6 @@
         <ListBox x:Name="Logs" FontFamily="Consolas, Microsoft YaHei UI" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Auto"/>
       </DockPanel>
     </Border>
-    <DockPanel Grid.Row="4" Margin="0,10,0,0"><ProgressBar DockPanel.Dock="Right" Width="170" Height="8" Maximum="{Binding Total}" Value="{Binding Completed}" Margin="12,0"/><TextBlock DockPanel.Dock="Right" Text="{Binding Current}" Margin="8,0"/><TextBlock x:Name="Status" Text="就绪" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/></DockPanel>
+    <DockPanel Grid.Row="4" Margin="0,10,0,0"><ProgressBar x:Name="Progress" DockPanel.Dock="Right" Width="170" Height="8" Maximum="{Binding Total, Mode=OneWay}" Value="{Binding Completed, Mode=OneWay}" Margin="12,0"/><TextBlock DockPanel.Dock="Right" Text="{Binding Current}" Margin="8,0"/><TextBlock x:Name="Status" Text="就绪" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/></DockPanel>
   </Grid></DockPanel>
 </ui:FluentWindow>
