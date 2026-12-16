@@ -8,6 +8,9 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using System.Globalization;
+using System.Diagnostics;
 using SheepAssistant.Core;
 
 namespace SheepAssistant.Desktop;
@@ -24,6 +27,10 @@ public partial class MainWindow : Window
     string pendingUser = "";
     CancellationTokenSource? active;
     bool busy, configValid = true;
+    DailySchedule schedule = new();
+    readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(10) };
+    DateOnly? consideredDay;
+    List<string>? runLines;
     Point dragStart;
     TaskSpec? dragItem;
     public MainWindow()
@@ -31,21 +38,29 @@ public partial class MainWindow : Window
         InitializeComponent();
         runner = new(sessions);
         Tasks.Columns.Add(new DataGridCheckBoxColumn { Header = "启用", Binding = new Binding("Enabled") { UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged } });
-        Tasks.Columns.Add(new DataGridComboBoxColumn { Header = "任务", ItemsSource = Enum.GetValues<TaskKind>(), SelectedItemBinding = new Binding("Kind"), Width = new DataGridLength(1.3, DataGridLengthUnitType.Star) });
-        Tasks.Columns.Add(new DataGridComboBoxColumn { Header = "雇佣策略", ItemsSource = Enum.GetValues<Strategy>(), SelectedItemBinding = new Binding("Options.Strategy"), Width = new DataGridLength(1.4, DataGridLengthUnitType.Star) });
+        Tasks.Columns.Add(new DataGridTextColumn { Header = "任务", IsReadOnly = true, Binding = new Binding("Kind") { Converter = new LabelConverter() }, Width = new DataGridLength(2, DataGridLengthUnitType.Star) });
+        Tasks.Columns.Add(new DataGridTextColumn { Header = "雇佣策略", IsReadOnly = true, Binding = new Binding("Options.Strategy") { Converter = new LabelConverter() }, Width = new DataGridLength(2.5, DataGridLengthUnitType.Star) });
         foreach (var (header, path) in new[] { ("预算", "Budget"), ("预留", "Reserve"), ("最低力量", "MinPower"), ("最大雇佣", "MaxHires"), ("最大敲狼", "MaxWolves") })
-            Tasks.Columns.Add(new DataGridTextColumn { Header = header, Binding = new Binding("Options." + path) { ValidatesOnExceptions = true, UpdateSourceTrigger = UpdateSourceTrigger.LostFocus }, Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
+            Tasks.Columns.Add(new DataGridTextColumn { Header = header, IsReadOnly = true, Binding = new Binding("Options." + path), Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
         Logs.ItemsSource = logs;
         try { foreach (var p in store.Load()) profiles.Add(p); }
         catch { configValid = false; Log("配置读取失败；为避免覆盖原配置，保存和执行已禁用。"); }
         if (profiles.Count == 0) profiles.Add(new AccountProfile { Name = "默认账号" });
         Accounts.ItemsSource = profiles; Accounts.SelectedIndex = 0;
+        try { schedule = store.LoadSchedule(); } catch { Log("定时配置读取失败，定时运行已禁用。"); }
+        timer.Tick += ScheduleTick; timer.Start();
         UpdateState();
+    }
+    sealed class LabelConverter : IValueConverter
+    {
+        public object Convert(object value, Type targetType, object parameter, CultureInfo culture) => value switch { TaskKind k => TaskLabels.Name(k), Strategy s => TaskLabels.Name(s), _ => "" };
+        public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => Binding.DoNothing;
     }
     void Log(string line)
     {
         if (!Dispatcher.CheckAccess()) { Dispatcher.Invoke(() => Log(line)); return; }
-        logs.Add(DateTime.Now.ToString("HH:mm:ss") + "  " + line);
+        var entry = DateTime.Now.ToString("HH:mm:ss") + "  " + line;
+        logs.Add(entry); if (runLines is { Count: < 10000 }) runLines.Add(entry);
         if (logs.Count > 2500) logs.RemoveAt(0);
         Logs.ScrollIntoView(logs[^1]);
     }
@@ -57,8 +72,9 @@ public partial class MainWindow : Window
         // Disable the account-list controls as well as the list during execution.
         if (Accounts.Parent is DockPanel panel) panel.IsEnabled = !busy;
         SaveButton.IsEnabled = PreviewButton.IsEnabled = ExecuteButton.IsEnabled = DemoButton.IsEnabled = !busy && configValid;
-        StopButton.IsEnabled = busy;
-        Status.Text = busy ? "正在运行，停止后才可修改账号或任务" : configValid ? "就绪 · HighLevel 高等级 / LowLevel 低等级 / DiscountOnly 仅 10%" : "配置异常，请修复 profiles.json 后重启";
+        StopButton.IsEnabled = busy; ScheduleButton.IsEnabled = !busy && configValid;
+        ScheduleButton.Content = schedule.Enabled ? "定时 " + schedule.At.ToString("HH:mm") : "定时设置";
+        Status.Text = busy ? "正在运行，停止后才可修改账号或任务" : configValid ? "就绪 · 双击任务编辑参数" : "配置异常，请修复 profiles.json 后重启";
     }
     async Task Busy(Func<CancellationToken, Task> action)
     {
@@ -125,6 +141,18 @@ public partial class MainWindow : Window
     }
     void AccountUp(object s, RoutedEventArgs e) => MoveAccount(-1);
     void AccountDown(object s, RoutedEventArgs e) => MoveAccount(1);
+    void EditTask(object s, RoutedEventArgs e)
+    {
+        if (busy || selected == null || !CommitTasks() || Tasks.SelectedItem is not TaskSpec t) return;
+        var dialog = new TaskSettingsWindow(t) { Owner = this };
+        if (dialog.ShowDialog() == true && dialog.Result is TaskSpec result)
+        { selected.Tasks[selected.Tasks.IndexOf(t)] = result; RefreshTasks(result); }
+    }
+    void TaskDoubleClick(object s, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject d && Ancestor<DataGridCell>(d) is DataGridCell cell && cell.Column is not DataGridCheckBoxColumn)
+            EditTask(s, e);
+    }
     void RefreshTasks(TaskSpec? item = null) { Tasks.Items.Refresh(); Tasks.SelectedItem = item; TrySave(); }
     void Add(TaskKind kind) { if (selected == null || !CommitTasks()) return; var t = new TaskSpec { Kind = kind }; selected.Tasks.Add(t); RefreshTasks(t); }
     void AddBoth(object s, RoutedEventArgs e) => Add(TaskKind.Both);
@@ -217,22 +245,120 @@ public partial class MainWindow : Window
         if (selected == null) return;
         try { store.Forget(selected.Id); Password.Clear(); Remember.IsChecked = false; Log("已清除该账号的本机密码"); } catch (Exception ex) { Error(ex); }
     }
+    Task RestoreAccountsAsync(CancellationToken ct) => RestoreAccountsAsync(profiles, ct);
+    async Task RestoreAccountsAsync(IEnumerable<AccountProfile> plan, CancellationToken ct)
+    {
+        foreach (var p in plan.Where(p => p.Enabled && p.Tasks.Any(t => t.Enabled)))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (sessions.IsReady(p.Id, p.ExpectedUid))
+            {
+                try { await sessions.SwitchAsync(p, ct); continue; }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (InvalidOperationException) { Log(p.Name + " 会话已失效，尝试重新登录"); }
+            }
+            if (p.ExpectedUid.Length == 0) throw new InvalidOperationException(p.Name + " 尚未绑定 UID，请手动登录");
+            var password = store.Restore(p);
+            if (string.IsNullOrEmpty(password)) throw new InvalidOperationException(p.Name + " 未保存密码，请手动登录");
+            using var form = new ForumLogin();
+            var challenge = await form.PrepareAsync(ct);
+            if (challenge.Length != 0) throw new InvalidOperationException(p.Name + " 需要验证码，请手动登录");
+            IGameSession? session = null;
+            try
+            {
+                session = await form.LoginAsync(p.Username, password, "", ct);
+                var (uid, _) = await sessions.IdentifyAsync(session, ct);
+                if (uid != p.ExpectedUid) throw new InvalidOperationException(p.Name + " UID 不符，停止恢复");
+                sessions.Attach(p, session, uid); session = null; Log(p.Name + " 会话已恢复");
+            }
+            finally { session?.Dispose(); }
+        }
+    }
+    async void RestoreAccountsClick(object s, RoutedEventArgs e)
+    {
+        if (!Apply() || !TrySave()) return;
+        if (MessageBox.Show("尝试恢复所有勾选且有任务的账号。仅使用本机已保存密码；需要验证码时停止。", "恢复会话", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+        await Busy(RestoreAccountsAsync);
+    }
+    void HistoryClick(object s, RoutedEventArgs e)
+    {
+        try { Directory.CreateDirectory(store.HistoryFolder); Process.Start(new ProcessStartInfo(store.HistoryFolder) { UseShellExecute = true }); }
+        catch (Exception ex) { Error(ex); }
+    }
+    void ScheduleClick(object s, RoutedEventArgs e)
+    {
+        if (busy || !configValid) return;
+        var dialog = new Window { Owner = this, Title = "每日定时执行", Width = 460, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize };
+        var panel = new StackPanel { Margin = new Thickness(20) }; dialog.Content = panel;
+        var enabled = new CheckBox { Content = "启用每日定时联网执行", IsChecked = schedule.Enabled };
+        var at = new TextBox { Text = schedule.At.ToString("HH:mm") };
+        var restore = new CheckBox { Content = "必要时使用已保存密码恢复账号（不自动输入验证码）", IsChecked = schedule.RestoreSavedAccounts };
+        panel.Children.Add(enabled); panel.Children.Add(new TextBlock { Text = "本机时间（HH:mm）", Margin = new Thickness(0, 10, 0, 0) }); panel.Children.Add(at); panel.Children.Add(restore);
+        panel.Children.Add(new TextBlock { Text = "需保持助手运行。到点 5 分钟内空闲时尝试一次，过期不补跑；使用届时已保存的勾选账号与任务。可能消耗游戏资源，失败不重跑。", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 10) });
+        var save = new Button { Content = "保存", IsDefault = true }; panel.Children.Add(save);
+        save.Click += (_, _) =>
+        {
+            if (!TimeOnly.TryParseExact(at.Text, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time)) { MessageBox.Show(dialog, "时间格式应为 HH:mm"); return; }
+            var next = new DailySchedule { Enabled = enabled.IsChecked == true, At = time, RestoreSavedAccounts = restore.IsChecked == true };
+            if (next.Enabled && MessageBox.Show(dialog, "确认允许每天自动执行联网写入任务？", "定时授权", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+            try { store.SaveSchedule(next); schedule = next; UpdateState(); dialog.DialogResult = true; }
+            catch (Exception ex) { Error(ex); }
+        };
+        dialog.ShowDialog();
+    }
+    async void ScheduleTick(object? s, EventArgs e)
+    {
+        if (busy || !configValid || pending != null || !IsLoaded || !schedule.IsDue(DateTime.Now)) return;
+        var day = DateOnly.FromDateTime(DateTime.Now);
+        if (consideredDay == day) return;
+        // Do not start unattended work while a dialog is open or another window is active.
+        if (Application.Current.Windows.OfType<Window>().Any(w => w != this && w.IsVisible)) return;
+        consideredDay = day;
+        try
+        {
+            if (!store.Claim(day)) return;
+            // Use the persisted plan, not half-edited UI data.
+            var plan = store.Load();
+            Log("每日定时触发");
+            await RunPlan(true, false, plan, true);
+        }
+        catch (Exception ex) { Error(ex); }
+    }
     async Task Run(bool execute, bool demo)
     {
         if (busy || !configValid || !Apply() || !TrySave()) return;
         if (execute && !demo && MessageBox.Show("将按勾选顺序执行全部已登录账号的任务。此操作会消耗游戏资源，确认继续？", "确认联网执行", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        await RunPlan(execute, demo, profiles, false);
+    }
+    async Task RunPlan(bool execute, bool demo, IEnumerable<AccountProfile> source, bool scheduled)
+    {
+        var snapshot = source.Select(p => p with { Tasks = p.Tasks.Select(t => t with { Options = t.Options with { } }).ToList() }).ToArray();
+        var started = DateTimeOffset.Now; var mode = demo ? "离线模拟" : scheduled ? "每日定时" : execute ? "联网执行" : "联网预览";
         await Busy(async ct =>
         {
+            runLines = []; var outcome = "失败";
+            try
+            {
+            if (scheduled && schedule.RestoreSavedAccounts) await RestoreAccountsAsync(snapshot, ct);
             if (demo)
             {
                 using var isolated = new AccountSessions();
-                var plan = profiles.Where(p => p.Enabled).Select(p => p with { ExpectedUid = "demo-" + p.Id.ToString("N") }).ToArray();
+                var plan = snapshot.Where(p => p.Enabled).Select(p => p with { ExpectedUid = "demo-" + p.Id.ToString("N") }).ToArray();
                 foreach (var p in plan) isolated.Attach(p, new DemoSession(p.ExpectedUid), p.ExpectedUid);
                 Log("离线模拟（不连接服务器，状态每轮重置）");
                 await new QueueRunner(isolated).RunAsync(plan, true, Log, ct);
             }
-            else { Log(execute ? "联网执行" : "联网预览（不发送写请求）"); await runner.RunAsync(profiles, execute, Log, ct); }
-            Log("队列完成");
+            else { Log(execute ? "联网执行" : "联网预览（不发送写请求）"); await runner.RunAsync(snapshot, execute, Log, ct); }
+            ct.ThrowIfCancellationRequested(); Log("队列完成"); outcome = "成功";
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { outcome = "停止"; Log("队列已停止"); throw; }
+            catch (Exception ex) { Error(ex); throw; }
+            finally
+            {
+                var lines = runLines?.ToArray() ?? []; runLines = null;
+                try { store.SaveHistory(new RunHistory(Guid.NewGuid(), started, DateTimeOffset.Now, mode, outcome, snapshot.Where(p => p.Enabled && p.Tasks.Any(t => t.Enabled)).Select(p => p.Name).ToArray(), lines)); }
+                catch { Log("运行历史写入失败，请检查本机存储"); }
+            }
         });
     }
     async void DemoClick(object s, RoutedEventArgs e) => await Run(true, true);
@@ -243,6 +369,6 @@ public partial class MainWindow : Window
     {
         if (busy) { e.Cancel = true; active?.Cancel(); Log("请在停止完成后关闭窗口"); return; }
         if (configValid && !TrySave() && MessageBox.Show("配置未保存，仍然退出？", "确认", MessageBoxButton.YesNo) != MessageBoxResult.Yes) { e.Cancel = true; return; }
-        ClearPending(); sessions.Dispose();
+        timer.Stop(); ClearPending(); sessions.Dispose();
     }
 }

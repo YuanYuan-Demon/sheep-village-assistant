@@ -206,9 +206,14 @@ public sealed class AccountSessions : IDisposable
     public async Task<IGameSession> SwitchAsync(AccountProfile profile, CancellationToken stop)
     {
         if (!sessions.TryGetValue(profile.Id, out var s) || s.Uid != profile.ExpectedUid) throw new InvalidOperationException("账号尚未登录：" + profile.Name);
-        var actual = await IdentifyAsync(s.Session, stop);
-        if (actual.Uid != profile.ExpectedUid) { Detach(profile.Id); throw new InvalidDataException("账号 UID 不一致，停止"); }
-        return s.Session;
+        try
+        {
+            var actual = await IdentifyAsync(s.Session, stop);
+            if (actual.Uid != profile.ExpectedUid) throw new InvalidDataException("账号 UID 不一致，停止");
+            return s.Session;
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { throw; }
+        catch { Detach(profile.Id); throw new InvalidOperationException("账号会话未通过验证，请重新登录：" + profile.Name); }
     }
     public void Detach(Guid id) { if (sessions.Remove(id, out var s)) s.Session.Dispose(); }
     public void Dispose() { foreach (var s in sessions.Values) s.Session.Dispose(); sessions.Clear(); }
@@ -230,14 +235,19 @@ public sealed class QueueRunner(AccountSessions sessions)
                 if (!sessions.IsReady(p.Id, p.ExpectedUid)) throw new InvalidOperationException("请先登录：" + p.Name);
                 foreach (var t in p.Tasks) { t.Options.Validate(); if (!Enum.IsDefined(t.Kind)) throw new InvalidDataException("任务类型无效"); }
             }
+            // Verify all sessions before any account can send a mutation.
+            foreach (var p in plan) await sessions.SwitchAsync(p, stop);
             foreach (var p in plan)
             {
                 stop.ThrowIfCancellationRequested(); log("切换账号：" + p.Name);
                 var session = await sessions.SwitchAsync(p, stop);
                 foreach (var t in p.Tasks)
                 {
-                    stop.ThrowIfCancellationRequested(); log("开始任务：" + t.Kind);
-                    var r = await FriendTasks.RunAsync(session, p.ExpectedUid, t, execute, log, stop);
+                    stop.ThrowIfCancellationRequested(); log("开始任务：" + TaskLabels.Name(t.Kind));
+                    TaskResult r;
+                    try { r = await FriendTasks.RunAsync(session, p.ExpectedUid, t, execute, log, stop); }
+                    catch (OperationCanceledException) when (stop.IsCancellationRequested) { throw; }
+                    catch { sessions.Detach(p.Id); throw; }
                     log($"完成：雇佣 {r.Hires}，估价 {r.Silver}，敲狼 {r.Wolves}，跳过 {r.Skipped}");
                 }
             }

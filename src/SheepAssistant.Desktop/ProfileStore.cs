@@ -9,12 +9,30 @@ public sealed class ProfileStore
     readonly string folder;
     readonly JsonSerializerOptions json = new() { WriteIndented = true };
     public ProfileStore(string? root = null) => folder = root ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SheepAssistant", "v2");
+    public string HistoryFolder => Path.Combine(folder, "history");
+    string ScheduleFile => Path.Combine(folder, "schedule.json");
+    public DailySchedule LoadSchedule() => File.Exists(ScheduleFile)
+        ? JsonSerializer.Deserialize<DailySchedule>(File.ReadAllBytes(ScheduleFile)) ?? throw new InvalidDataException("定时配置无效") : new();
+    public void SaveSchedule(DailySchedule schedule) => Write(ScheduleFile, JsonSerializer.SerializeToUtf8Bytes(schedule, json));
+    public bool Claim(DateOnly day)
+    {
+        var dir = Path.Combine(folder, "schedule-claims"); Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) + ".run");
+        try { using var claim = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None); claim.Flush(true); return true; }
+        catch (IOException) when (File.Exists(path)) { return false; }
+    }
+    public void SaveHistory(RunHistory record)
+    {
+        var name = record.Started.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture) + "-" + record.Id.ToString("N") + ".json";
+        Directory.CreateDirectory(HistoryFolder);
+        Write(Path.Combine(HistoryFolder, name), JsonSerializer.SerializeToUtf8Bytes(record, json));
+    }
     string Config => Path.Combine(folder, "profiles.json");
     string Secret(Guid id) => Path.Combine(folder, id.ToString("N") + ".bin");
     void Write(string path, byte[] data)
     {
-        Directory.CreateDirectory(folder);
-        var temp = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".tmp");
+        var dir = Path.GetDirectoryName(path)!; Directory.CreateDirectory(dir);
+        var temp = Path.Combine(dir, Guid.NewGuid().ToString("N") + ".tmp");
         try { File.WriteAllBytes(temp, data); File.Move(temp, path, true); }
         finally { File.Delete(temp); }
     }
@@ -44,3 +62,5 @@ public sealed class ProfileStore
     }
     public void Forget(Guid id) { if (File.Exists(Secret(id))) File.Delete(Secret(id)); }
 }
+
+public sealed record RunHistory(Guid Id, DateTimeOffset Started, DateTimeOffset Finished, string Mode, string Outcome, string[] Accounts, string[] Lines);
