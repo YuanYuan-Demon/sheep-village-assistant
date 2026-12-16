@@ -16,7 +16,7 @@ using SheepAssistant.Core;
 namespace SheepAssistant.Desktop;
 public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 {
-    readonly ProfileStore store = new();
+    readonly ProfileStore store;
     readonly MainViewModel vm;
     ObservableCollection<AccountProfile> profiles => vm.Profiles;
     readonly AccountSessions sessions = new();
@@ -40,12 +40,15 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     bool autoCheck = true;
     Point dragStart;
     TaskSpec? dragItem;
-    public MainWindow()
+    public MainWindow() : this(new ProfileStore()) { }
+    public MainWindow(ProfileStore profileStore)
     {
+        store = profileStore;
         vm = new MainViewModel(Run, Log);
         InitializeComponent(); DataContext = vm;
         vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(MainViewModel.IsBusy)) { UpdateState(); UpdateIdentity(); } };
         execution = new(sessions);
+        TaskTypes.ItemsSource = TaskRegistry.Default.All; TaskTypes.SelectedIndex = 0;
         Tasks.Columns.Add(new DataGridCheckBoxColumn { Header = "启用", Binding = new Binding("Enabled") { UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged } });
         Tasks.Columns.Add(new DataGridTextColumn { Header = "任务", IsReadOnly = true, Binding = new Binding("Kind") { Converter = new LabelConverter() }, Width = new DataGridLength(2, DataGridLengthUnitType.Star) });
         Tasks.Columns.Add(new DataGridTextColumn { Header = "雇佣策略", IsReadOnly = true, Binding = new Binding("Options.Strategy") { Converter = new LabelConverter() }, Width = new DataGridLength(2.5, DataGridLengthUnitType.Star) });
@@ -178,9 +181,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     }
     void RefreshTasks(TaskSpec? item = null) { Tasks.Items.Refresh(); Tasks.SelectedItem = item; TrySave(); }
     void Add(TaskKind kind) { if (selected == null || !CommitTasks()) return; var t = new TaskSpec { Kind = kind }; selected.Tasks.Add(t); RefreshTasks(t); }
-    void AddBoth(object s, RoutedEventArgs e) => Add(TaskKind.Both);
-    void AddWorkers(object s, RoutedEventArgs e) => Add(TaskKind.Workers);
-    void AddWolves(object s, RoutedEventArgs e) => Add(TaskKind.Wolves);
+    void AddRegisteredTask(object s, RoutedEventArgs e) { if (TaskTypes.SelectedItem is ITaskHandler handler) Add(handler.Kind); }
     void RemoveTask(object s, RoutedEventArgs e) { if (selected != null && CommitTasks() && Tasks.SelectedItem is TaskSpec t) { selected.Tasks.Remove(t); RefreshTasks(); } }
     void MoveTask(TaskSpec t, int j)
     {
@@ -377,7 +378,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         });
     }
     void ShowFromTray() { Show(); if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); }
-    void ExitFromTray() { exitRequested = true; Close(); }
+    void ExitFromTray() { if (modalDepth != 0 || Application.Current.Windows.OfType<Window>().Any(w => w != this && w.IsVisible)) return; exitRequested = true; Close(); }
     async Task CheckOnStartup()
     {
         try

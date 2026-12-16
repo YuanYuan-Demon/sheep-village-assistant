@@ -5,6 +5,7 @@ public interface ITaskHandler
     TaskKind Kind { get; }
     string Title { get; }
     void Validate(TaskSpec spec);
+    string Summarize(TaskResult result) => "完成：" + Title;
     Task<TaskResult> ExecuteAsync(IGameSession session, string uid, TaskSpec spec, bool execute, Action<string> log, CancellationToken stop);
 }
 
@@ -28,6 +29,7 @@ public sealed class TaskRegistry
     {
         public TaskKind Kind => kind;
         public string Title => title;
+        public string Summarize(TaskResult r) => $"完成：雇佣 {r.Hires}，估价 {r.Silver}，敲狼 {r.Wolves}，跳过 {r.Skipped}";
         public void Validate(TaskSpec spec)
         {
             if (spec.Kind != Kind) throw new InvalidDataException("任务类型不匹配");

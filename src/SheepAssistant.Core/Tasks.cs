@@ -260,7 +260,7 @@ public sealed class QueueRunner(AccountSessions sessions, TaskRegistry? registry
                     try { r = await handler.ExecuteAsync(session, p.ExpectedUid, t, execute, log, stop); }
                     catch (OperationCanceledException) when (stop.IsCancellationRequested) { throw; }
                     catch { sessions.Detach(p.Id); throw; }
-                    log($"完成：雇佣 {r.Hires}，估价 {r.Silver}，敲狼 {r.Wolves}，跳过 {r.Skipped}");
+                    log(handler.Summarize(r));
                     progress?.Invoke(new(QueuePhase.TaskCompleted, p.Id, p.Name, t.Id, handler.Title, ++done, total));
                 }
             }

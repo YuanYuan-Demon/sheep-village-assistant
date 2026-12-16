@@ -43,13 +43,16 @@ static class Program
                 return Task.CompletedTask;
             }).GetAwaiter().GetResult();
             Check(!vm.IsBusy,"busy reset");
-            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown }; app.InitializeComponent();
             foreach (var kind in Enum.GetValues<TaskKind>())
             {
                 var dialog = new TaskSettingsWindow(new TaskSpec { Kind = kind });
                 Check(dialog.Content != null && dialog.Result == null, "task dialog constructed");
                 dialog.Close();
             }
+            var main = new MainWindow(store);
+            Check(main.DataContext is MainViewModel && main.Content != null, "Fluent main window XAML and view model constructed");
+            main.Close();
             app.Shutdown();
             Console.WriteLine("All Windows desktop storage and dialog checks passed.");
         }

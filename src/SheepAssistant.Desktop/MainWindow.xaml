@@ -57,7 +57,7 @@
             <StackPanel DockPanel.Dock="Top">
               <TextBlock Text="任务队列" FontSize="16" FontWeight="Bold"/>
               <WrapPanel Margin="0,4">
-                <Button Content="+ 好友综合任务" Click="AddBoth"/><Button Content="+ 抓苦工" Click="AddWorkers"/><Button Content="+ 敲狼" Click="AddWolves"/>
+                <ComboBox x:Name="TaskTypes" Width="170" DisplayMemberPath="Title" Margin="3"/><Button Content="+ 添加任务" Click="AddRegisteredTask"/>
                 <Button Content="任务设置" Click="EditTask"/><Button Content="删除任务" Click="RemoveTask"/><Button Content="上移" Click="TaskUp"/><Button Content="下移" Click="TaskDown"/>
               </WrapPanel>
               <TextBlock Text="勾选需要运行的任务；可通过上移/下移或拖动行头排序。双击任务打开独立设置；预算按单个任务计算。" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
