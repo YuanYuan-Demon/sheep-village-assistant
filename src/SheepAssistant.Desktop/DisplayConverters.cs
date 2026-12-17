@@ -16,6 +16,34 @@ public sealed class AccountStateConverter : IMultiValueConverter
     public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) => throw new NotSupportedException();
 }
 
+public sealed class TaskValueConverter : IValueConverter
+{
+    public static string StrategyTitle(Strategy strategy) => strategy switch
+    {
+        Strategy.HighLevel => "高等级 · 可全价",
+        Strategy.LowLevel => "低等级 · 可全价",
+        _ => TaskLabels.Name(strategy)
+    };
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        if (value is not TaskSpec task) return "";
+        var o = task.Options;
+        return parameter switch
+        {
+            "Kind" => TaskLabels.Name(task.Kind),
+            "MaxWolves" => task.Kind == TaskKind.Workers ? "—" : o.MaxWolves.ToString(),
+            _ when task.Kind == TaskKind.Wolves => "—",
+            "Strategy" => StrategyTitle(o.Strategy),
+            "Budget" => o.Budget.ToString("N0", CultureInfo.InvariantCulture),
+            "Reserve" => o.Reserve.ToString("N0", CultureInfo.InvariantCulture),
+            "MinPower" => o.MinPower.ToString(),
+            "MaxHires" => o.MaxHires.ToString(),
+            _ => ""
+        };
+    }
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => Binding.DoNothing;
+}
+
 public sealed class LogConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture)

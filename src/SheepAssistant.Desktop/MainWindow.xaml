@@ -13,6 +13,7 @@
         <ResourceDictionary Source="Pasture.xaml"/>
       </ResourceDictionary.MergedDictionaries>
       <local:AccountStateConverter x:Key="AccountState"/>
+      <local:TaskValueConverter x:Key="TaskValue"/>
       <BooleanToVisibilityConverter x:Key="BoolVisibility"/>
       <local:LogConverter x:Key="LogPart"/>
     </ResourceDictionary>
@@ -200,19 +201,113 @@
             </Grid>
           </Grid>
         </Border>
-        <Border Grid.Row="2" Background="White" CornerRadius="8" Padding="12">
+        <Border Grid.Row="2" Style="{StaticResource Panel}" Padding="18,0,18,12">
           <DockPanel>
-            <StackPanel DockPanel.Dock="Top">
-              <TextBlock Text="任务队列" FontSize="16" FontWeight="Bold"/>
-              <WrapPanel Margin="0,4">
-                <ComboBox x:Name="TaskTypes" Width="170" DisplayMemberPath="Title" Margin="3"/><Button Content="+ 添加任务" Click="AddRegisteredTask"/>
-                <Button Content="任务设置" Click="EditTask"/><Button Content="删除任务" Click="RemoveTask"/><Button Content="上移" Click="TaskUp"/><Button Content="下移" Click="TaskDown"/>
-              </WrapPanel>
-              <TextBlock Text="勾选需要运行的任务；可通过上移/下移或拖动行头排序。双击任务打开独立设置；预算按单个任务计算。" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
-            </StackPanel>
-            <DataGrid x:Name="Tasks" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False"
-                      MouseDoubleClick="TaskDoubleClick" SelectionMode="Single" SelectionUnit="FullRow" RowHeaderWidth="26" HeadersVisibility="All" GridLinesVisibility="Horizontal"
-                      AllowDrop="True" PreviewMouseLeftButtonDown="TaskMouseDown" PreviewMouseMove="TaskMouseMove" Drop="TaskDrop" Margin="0,8,0,0"/>
+            <DockPanel DockPanel.Dock="Top" Height="60">
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <ComboBox x:Name="TaskTypes" Width="136" Height="34" DisplayMemberPath="Title" VerticalAlignment="Center" FontSize="13"/>
+                <Button Style="{StaticResource Subtle}" Content="添加任务" Tag="&#xE710;" Click="AddRegisteredTask" Margin="7,0,0,0"/>
+                <Border Style="{StaticResource Divider}"/>
+                <Button x:Name="OverviewButton" Style="{StaticResource Flat}" Content="总览显示" Tag="&#xE8FD;" Click="OpenMenu" ToolTip="选择总览显示的参数列">
+                  <Button.ContextMenu>
+                    <ContextMenu x:Name="OverviewMenu"/>
+                  </Button.ContextMenu>
+                </Button>
+                <Button Style="{StaticResource Tool}" Tag="&#xE74A;" ToolTip="上移任务" AutomationProperties.Name="上移任务" Click="TaskUp"/>
+                <Button Style="{StaticResource Tool}" Tag="&#xE74B;" ToolTip="下移任务" AutomationProperties.Name="下移任务" Click="TaskDown"/>
+                <Button Style="{StaticResource Tool}" Tag="&#xE74D;" ToolTip="删除任务" AutomationProperties.Name="删除任务" Click="RemoveTask"/>
+              </StackPanel>
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="&#xEA37;" Style="{StaticResource HeadingIcon}"/>
+                <TextBlock Text="任务队列" Style="{StaticResource Heading}"/>
+                <Border Background="#EEF3F0" CornerRadius="8" Padding="7,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                  <TextBlock Style="{StaticResource Caption}" Text="{Binding Items.Count,ElementName=Tasks}"/>
+                </Border>
+              </StackPanel>
+            </DockPanel>
+            <Grid>
+              <DataGrid x:Name="Tasks" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False"
+                        SelectionMode="Single" SelectionUnit="FullRow" RowHeaderWidth="23" HeadersVisibility="All"
+                        RowDetailsVisibilityMode="Collapsed" AreRowDetailsFrozen="True" EnableRowVirtualization="False"
+                        ScrollViewer.CanContentScroll="False" ScrollViewer.HorizontalScrollBarVisibility="Disabled" PreviewKeyDown="TaskKeyDown"
+                        GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#EDF1EF" Background="White" BorderThickness="0" Padding="0"
+                        ColumnHeaderStyle="{StaticResource Header}" CellStyle="{StaticResource Cell}" ColumnHeaderHeight="35" RowHeight="42"
+                        CanUserResizeRows="False" AllowDrop="True" PreviewMouseLeftButtonDown="TaskMouseDown" PreviewMouseMove="TaskMouseMove" Drop="TaskDrop">
+                <DataGrid.Resources>
+                  <Style x:Key="{ComponentResourceKey ResourceId=DataGridSelectAllButtonStyle,TypeInTargetAssembly={x:Type DataGrid}}" TargetType="Button">
+                    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border Background="#F3F7F5" CornerRadius="6,0,0,6"/></ControlTemplate></Setter.Value></Setter>
+                  </Style>
+                </DataGrid.Resources>
+                <DataGrid.RowDetailsTemplate>
+                  <DataTemplate>
+                    <ContentPresenter Content="{Binding Tag,RelativeSource={RelativeSource AncestorType=DataGridRow}}"/>
+                  </DataTemplate>
+                </DataGrid.RowDetailsTemplate>
+                <DataGrid.RowStyle>
+                  <Style TargetType="DataGridRow">
+                    <Setter Property="Background" Value="White"/>
+                    <Setter Property="BorderThickness" Value="0"/>
+                    <Style.Triggers>
+                      <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#F6FAF8"/></Trigger>
+                      <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="#E6F6EF"/></Trigger>
+                    </Style.Triggers>
+                  </Style>
+                </DataGrid.RowStyle>
+                <DataGrid.RowHeaderStyle>
+                  <Style TargetType="DataGridRowHeader">
+                    <Setter Property="Cursor" Value="SizeNS"/>
+                    <Setter Property="ToolTip" Value="拖动调整顺序"/>
+                    <Setter Property="Template">
+                      <Setter.Value><ControlTemplate TargetType="DataGridRowHeader">
+                        <Border Background="Transparent"><TextBlock Style="{StaticResource Glyph}" Height="42" VerticalAlignment="Top" Padding="0,14,0,0" Text="&#xE700;" Foreground="#94ACA1" FontSize="12"/></Border>
+                      </ControlTemplate></Setter.Value>
+                    </Setter>
+                  </Style>
+                </DataGrid.RowHeaderStyle>
+                <DataGrid.Columns>
+                  <DataGridTemplateColumn Header="启用" Width="46" IsReadOnly="True">
+                    <DataGridTemplateColumn.CellTemplate>
+                      <DataTemplate>
+                        <CheckBox Style="{StaticResource Tick}" HorizontalAlignment="Center" IsChecked="{Binding Enabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                      </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                  </DataGridTemplateColumn>
+                  <DataGridTemplateColumn Header="任务" Width="1.5*" MinWidth="94" IsReadOnly="True">
+                    <DataGridTemplateColumn.CellTemplate>
+                      <DataTemplate>
+                        <Button Style="{StaticResource Flat}" Padding="0" Foreground="{StaticResource Pine}" Click="ExpandTask"
+                                ToolTip="展开或收起任务参数" Height="36">
+                          <StackPanel Orientation="Horizontal">
+                            <TextBlock Margin="0,0,6,0">
+                              <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource Glyph}">
+                                  <Setter Property="FontSize" Value="11"/>
+                                  <Setter Property="Text" Value="&#xE70D;"/>
+                                  <Style.Triggers>
+                                    <DataTrigger Binding="{Binding DetailsVisibility,RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="Visible">
+                                      <Setter Property="Text" Value="&#xE70E;"/>
+                                    </DataTrigger>
+                                  </Style.Triggers>
+                                </Style>
+                              </TextBlock.Style>
+                            </TextBlock>
+                            <TextBlock Text="{Binding Converter={StaticResource TaskValue},ConverterParameter=Kind}" FontWeight="SemiBold"/>
+                          </StackPanel>
+                        </Button>
+                      </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                  </DataGridTemplateColumn>
+                </DataGrid.Columns>
+              </DataGrid>
+              <TextBlock Text="还没有任务，请选择任务类型后点击「添加任务」" HorizontalAlignment="Center" Margin="0,30,0,0" IsHitTestVisible="False">
+                <TextBlock.Style>
+                  <Style TargetType="TextBlock" BasedOn="{StaticResource Caption}">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers><DataTrigger Binding="{Binding HasItems,ElementName=Tasks}" Value="False"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                  </Style>
+                </TextBlock.Style>
+              </TextBlock>
+            </Grid>
           </DockPanel>
         </Border>
       </Grid>

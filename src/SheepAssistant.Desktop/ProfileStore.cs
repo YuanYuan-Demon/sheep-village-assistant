@@ -11,6 +11,9 @@ public sealed class ProfileStore
     readonly JsonSerializerOptions json = new() { WriteIndented = true };
     public ProfileStore(string? root = null) => folder = root ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SheepAssistant", "v2");
     string AutoCheckFile => Path.Combine(folder,"auto-check.json");
+    string OverviewFile => Path.Combine(folder,"overview.json");
+    public string[]? LoadOverview() => File.Exists(OverviewFile) ? JsonSerializer.Deserialize<string[]>(File.ReadAllBytes(OverviewFile)) : null;
+    public void SaveOverview(IEnumerable<string> keys) => Write(OverviewFile, JsonSerializer.SerializeToUtf8Bytes(keys));
     public bool LoadAutoCheck() => !File.Exists(AutoCheckFile) || JsonSerializer.Deserialize<bool>(File.ReadAllBytes(AutoCheckFile));
     public void SaveAutoCheck(bool value) => Write(AutoCheckFile,JsonSerializer.SerializeToUtf8Bytes(value));
     public string BrowserFolder(Guid id) => Path.Combine(folder,"browser",id.ToString("N"));

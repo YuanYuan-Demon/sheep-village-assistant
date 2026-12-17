@@ -103,9 +103,16 @@ static class Program
             app.Resources.MergedDictionaries.Add(new Wpf.Ui.Markup.ControlsDictionary());
             foreach (var kind in Enum.GetValues<TaskKind>())
             {
-                var dialog = new TaskSettingsWindow(new TaskSpec { Kind = kind });
-                Check(dialog.Content != null && dialog.Result == null, "task dialog constructed");
-                dialog.Close();
+                var panel = new TaskEditor(new TaskSpec { Kind = kind });
+                var selector = (ComboBox)panel.FindName("Kind");
+                Check(selector.Items.Count == 2 && Equals(selector.SelectedValue,kind), "task kind selection independent of enum ordinal");
+                Check((((Grid)panel.FindName("Workers")).Visibility == Visibility.Visible) == (kind == TaskKind.Workers) &&
+                      (((StackPanel)panel.FindName("Wolves")).Visibility == Visibility.Visible) == (kind == TaskKind.Wolves), "task settings visibility");
+                var amount = (TextBox)panel.FindName(kind == TaskKind.Workers ? "Budget" : "MaxWolves");
+                amount.Text = "-1";
+                Check(!panel.TryRead(out _), "invalid inline task amount");
+                amount.Text = "71";
+                Check(panel.TryRead(out var edit) && (kind == TaskKind.Workers ? edit.Options.Budget : edit.Options.MaxWolves) == 71, "inline task changes");
             }
             var browserFolder = store.BrowserFolder(profile.Id);
             Directory.CreateDirectory(browserFolder); File.WriteAllText(Path.Combine(browserFolder,"fake"),"not a credential");
@@ -121,6 +128,7 @@ static class Program
             }
             var opened = new List<DemoSession>();
             store.SaveSchedule(new DailySchedule());
+            store.SaveOverview(["Budget","MaxWolves"]);
             var main = new MainWindow(new ProfileStore(dir),(saved,_) => {
                 Check(saved.GetCookies(BrowserCookies.Forum)["forum"]?.Value == "mock-forum","use stored cookie");
                 var game = new DemoSession(profile.ExpectedUid);
@@ -148,6 +156,17 @@ static class Program
             username.Text = "new@example.invalid";
             byUsername.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,byUsername));
             Check(byUsername.IsChecked == true && username.Text == "test" && username.IsReadOnly,"return to bound username");
+            var tasks = (DataGrid)main.FindName("Tasks");
+            Check(tasks.Columns.Count == 8 && tasks.Columns[0] is DataGridTemplateColumn, "single-click task toggles");
+            var options = ((Button)main.FindName("OverviewButton")).ContextMenu.Items.OfType<MenuItem>().ToList();
+            Check(tasks.Columns.Where(c => c.Visibility == Visibility.Visible).Select(c => c.Header.ToString())
+                .SequenceEqual(["启用","任务","预算","最大敲狼"]), "restore selected overview columns");
+            var budget = options.Single(x => Equals(x.Tag,"Budget"));
+            budget.IsChecked = false;
+            budget.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent,budget));
+            Check(store.LoadOverview()!.SequenceEqual(["MaxWolves"]) && tasks.Columns[3].Visibility == Visibility.Collapsed, "hide a column and persist");
+            options.Last().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent,options.Last()));
+            Check(tasks.Columns.All(c => c.Visibility == Visibility.Visible) && store.LoadOverview()!.Length == 6, "restore all overview columns");
             var accounts = (ListBox)main.FindName("Accounts");
             var bound = (AccountProfile)accounts.SelectedItem;
             bound.ExpectedUid = "changed-by-login";
@@ -156,6 +175,24 @@ static class Program
             bound.ExpectedUid = profile.ExpectedUid;
             accounts.SelectedIndex = 0;
             Check(accounts.SelectedIndex == 0 && username.Text == "test", "return to logged in account");
+            main.UpdateLayout();
+            var firstTask = (TaskSpec)tasks.Items[0];
+            main.OpenEditor(firstTask,"MaxWolves");
+            var row = (DataGridRow)tasks.ItemContainerGenerator.ContainerFromIndex(0);
+            Check(row.DetailsVisibility == Visibility.Visible && row.Tag is TaskEditor,"row expands");
+            var editor = (TaskEditor)row.Tag;
+            ((TextBox)editor.FindName("MaxWolves")).Text = "37";
+            ((Button)editor.FindName("Save")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Check(firstTask.Options.MaxWolves == 37 && store.Load().First().Tasks[0].Options.MaxWolves == 37,"save inline settings");
+            main.OpenEditor(firstTask,null);
+            editor = (TaskEditor)((DataGridRow)tasks.ItemContainerGenerator.ContainerFromIndex(0)).Tag;
+            ((TextBox)editor.FindName("MaxWolves")).Text = "99";
+            ((Button)editor.FindName("Cancel")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Check(firstTask.Options.MaxWolves == 37, "cancel inline settings");
+            var display = new TaskValueConverter();
+            Check(Equals(display.Convert(profile.Tasks[0],typeof(string),"Budget",System.Globalization.CultureInfo.InvariantCulture),"—") &&
+                  Equals(display.Convert(profile.Tasks[1],typeof(string),"MaxWolves",System.Globalization.CultureInfo.InvariantCulture),"—"),
+                  "irrelevant parameters are hidden without modifying the task");
             var logs = (ListBox)main.FindName("Logs");
             Check(logs.SelectionMode == SelectionMode.Extended && logs.ContextMenu?.Items.Count == 3, "log selection and copy menu");
             Check(store.PasswordLoginFolder(profile.Id) != store.BrowserFolder(profile.Id) &&

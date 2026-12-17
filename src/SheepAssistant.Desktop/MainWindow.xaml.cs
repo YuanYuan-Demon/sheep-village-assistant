@@ -57,12 +57,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(MainViewModel.IsBusy)) { UpdateState(); UpdateIdentity(); } };
         execution = new(sessions);
         TaskTypes.ItemsSource = TaskRegistry.Default.All; TaskTypes.SelectedIndex = 0;
-        Tasks.Columns.Add(new DataGridCheckBoxColumn { Header = "启用", Binding = new Binding("Enabled") { UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged } });
-        Tasks.Columns.Add(new DataGridTextColumn { Header = "任务", IsReadOnly = true, Binding = new Binding("Kind") { Converter = new LabelConverter() }, Width = new DataGridLength(2, DataGridLengthUnitType.Star) });
-        Tasks.Columns.Add(new DataGridTextColumn { Header = "雇佣策略", IsReadOnly = true, Binding = new Binding("Options.Strategy") { Converter = new LabelConverter() }, Width = new DataGridLength(2.5, DataGridLengthUnitType.Star) });
-        foreach (var (header, path) in new[] { ("预算", "Budget"), ("预留", "Reserve"), ("最低力量", "MinPower"), ("最大雇佣", "MaxHires"), ("最大敲狼", "MaxWolves") })
-            Tasks.Columns.Add(new DataGridTextColumn { Header = header, IsReadOnly = true, Binding = new Binding("Options." + path), Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
         Logs.ItemsSource = logs;
+        SetupOverview();
         try { foreach (var p in store.Load()) profiles.Add(p); }
         catch { configValid = false; Log("配置读取失败；为避免覆盖原配置，保存和执行已禁用。"); }
         if (profiles.Count == 0) profiles.Add(new AccountProfile { Name = "默认账号" });
@@ -85,11 +81,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             if (autoCheck) await CheckOnStartup();
         };
         UpdateState();
-    }
-    sealed class LabelConverter : IValueConverter
-    {
-        public object Convert(object value, Type targetType, object parameter, CultureInfo culture) => value switch { TaskKind k => TaskLabels.Name(k), Strategy s => TaskLabels.Name(s), _ => "" };
-        public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => Binding.DoNothing;
     }
     void OpenMenu(object sender, RoutedEventArgs e)
     {
@@ -148,7 +139,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         ScheduleButton.IsEnabled = !busy && configValid;
         ScheduleButton.Content = schedule.Enabled ? "定时 " + schedule.At.ToString("HH:mm") : "定时设置";
         StateDot.Fill = !configValid ? Brushes.IndianRed : busy ? Brushes.DarkOrange : (Brush)FindResource("Pine");
-        Status.Text = busy ? "正在运行，停止后可修改配置" : configValid ? "就绪    ·    双击任务编辑参数，拖动行头调整顺序" : "配置异常，请修复 profiles.json 后重启";
+        Status.Text = busy ? "正在运行，停止后可修改配置" : configValid ? "就绪    ·    点击任务展开编辑，拖动行头调整顺序" : "配置异常，请修复 profiles.json 后重启";
     }
     async Task Busy(Func<CancellationToken, Task> action)
     {
@@ -157,7 +148,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         catch (Exception e) { Error(e); }
         finally { UpdateState(); UpdateIdentity(); }
     }
-    bool CommitTasks() => Tasks.CommitEdit(DataGridEditingUnit.Cell, true) && Tasks.CommitEdit(DataGridEditingUnit.Row, true);
+    bool CommitTasks() => CloseEditor(true) && Tasks.CommitEdit(DataGridEditingUnit.Cell, true) && Tasks.CommitEdit(DataGridEditingUnit.Row, true);
     void ClearPending()
     {
         reconnectExpiry.Stop();
@@ -265,18 +256,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     }
     void AccountUp(object s, RoutedEventArgs e) => MoveAccount(-1);
     void AccountDown(object s, RoutedEventArgs e) => MoveAccount(1);
-    void EditTask(object s, RoutedEventArgs e)
-    {
-        if (busy || selected == null || !CommitTasks() || Tasks.SelectedItem is not TaskSpec t) return;
-        var dialog = new TaskSettingsWindow(t) { Owner = this };
-        if (dialog.ShowDialog() == true && dialog.Result is TaskSpec result)
-        { selected.Tasks[selected.Tasks.IndexOf(t)] = result; RefreshTasks(result); }
-    }
-    void TaskDoubleClick(object s, MouseButtonEventArgs e)
-    {
-        if (e.OriginalSource is DependencyObject d && Ancestor<DataGridCell>(d) is DataGridCell cell && cell.Column is not DataGridCheckBoxColumn)
-            EditTask(s, e);
-    }
     void RefreshTasks(TaskSpec? item = null) { Tasks.Items.Refresh(); Tasks.SelectedItem = item; TrySave(); }
     void Add(TaskKind kind) { if (selected == null || !CommitTasks()) return; var t = new TaskSpec { Kind = kind }; selected.Tasks.Add(t); RefreshTasks(t); }
     void AddRegisteredTask(object s, RoutedEventArgs e) { if (TaskTypes.SelectedItem is ITaskHandler handler) Add(handler.Kind); }
@@ -297,7 +276,13 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     void TaskMouseDown(object s, MouseButtonEventArgs e)
     {
         dragStart = e.GetPosition(Tasks); dragItem = null;
-        if (e.OriginalSource is DependencyObject node && Ancestor<DataGridRowHeader>(node) != null && Ancestor<DataGridRow>(node)?.Item is TaskSpec t) dragItem = t;
+        if (e.OriginalSource is not DependencyObject node || Ancestor<DataGridRow>(node)?.Item is not TaskSpec t) return;
+        if (Ancestor<DataGridRowHeader>(node) != null) dragItem = t;
+        if (Ancestor<DataGridCell>(node)?.Column is DataGridTextColumn { Binding: Binding { ConverterParameter: string field } })
+        {
+            e.Handled = true;
+            OpenEditor(t,field);
+        }
     }
     void TaskMouseMove(object s, MouseEventArgs e)
     {
