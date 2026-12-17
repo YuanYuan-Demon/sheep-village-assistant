@@ -189,6 +189,23 @@ static class Program
             ((TextBox)editor.FindName("MaxWolves")).Text = "99";
             ((Button)editor.FindName("Cancel")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Check(firstTask.Options.MaxWolves == 37, "cancel inline settings");
+            main.UpdateLayout();
+            var moving = (DataGridRow)tasks.ItemContainerGenerator.ContainerFromIndex(0);
+            var next = (DataGridRow)tasks.ItemContainerGenerator.ContainerFromIndex(1);
+            Check(main.TaskReorder.Begin(0,15),"start task drag");
+            main.TaskReorder.Update(next.TranslatePoint(new Point(0,16),tasks).Y);
+            Check(moving.RenderTransform is System.Windows.Media.TranslateTransform { Y: > 25 } &&
+                next.RenderTransform.HasAnimatedProperties && ReferenceEquals(tasks.Items[0],firstTask),"live preview without changing order");
+            main.TaskReorder.Finish(false);
+            Check(ReferenceEquals(tasks.Items[0],firstTask) && !next.RenderTransform.HasAnimatedProperties, "cancel drag restores offsets");
+            Check(main.TaskReorder.Begin(0,15),"restart task drag");
+            main.TaskReorder.Update(next.TranslatePoint(new Point(0,16),tasks).Y);
+            main.TaskReorder.Finish(true);
+            Check(ReferenceEquals(tasks.Items[1],firstTask) && store.Load()[0].Tasks[1].Id == firstTask.Id,"drop saves task order");
+            Check(main.AccountReorder.Begin(0,15),"start account drag");
+            main.AccountReorder.Update(80);
+            main.AccountReorder.Finish(true);
+            Check(ReferenceEquals(accounts.Items[1],bound) && store.Load()[1].Id == bound.Id,"drop saves account order");
             var display = new TaskValueConverter();
             Check(Equals(display.Convert(profile.Tasks[0],typeof(string),"Budget",System.Globalization.CultureInfo.InvariantCulture),"—") &&
                   Equals(display.Convert(profile.Tasks[1],typeof(string),"MaxWolves",System.Globalization.CultureInfo.InvariantCulture),"—"),

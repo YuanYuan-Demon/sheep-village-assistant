@@ -39,8 +39,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     DateOnly? consideredDay;
     int modalDepth;
     readonly HashSet<Guid> loggedOut = [];
-    Point dragStart;
-    TaskSpec? dragItem;
+    internal LiveReorder TaskReorder { get; }
+    internal LiveReorder AccountReorder { get; }
     List<string>? runLines;
     DesktopLifecycle? lifecycle;
     bool exitRequested, startupHandled, closed;
@@ -63,6 +63,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         catch { configValid = false; Log("配置读取失败；为避免覆盖原配置，保存和执行已禁用。"); }
         if (profiles.Count == 0) profiles.Add(new AccountProfile { Name = "默认账号" });
         Accounts.ItemsSource = profiles; Accounts.SelectedIndex = 0;
+        TaskReorder = new LiveReorder(Tasks, node => Ancestor<DataGridRowHeader>(node) == null ? null : Ancestor<DataGridRow>(node),
+            CommitTasks, (from, to) => MoveTask((TaskSpec)Tasks.Items[from], to));
+        AccountReorder = new LiveReorder(Accounts, node => Ancestor<CheckBox>(node) == null ? Ancestor<ListBoxItem>(node) : null,
+            CommitTasks, (from, to) => { profiles.Move(from, to); TrySave(); });
         try { schedule = store.LoadSchedule(); } catch { Log("定时配置读取失败，定时运行已禁用。"); }
         timer.Tick += ScheduleTick; timer.Start();
         reconnectExpiry.Tick += (_, _) =>
@@ -275,26 +279,12 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     }
     void TaskMouseDown(object s, MouseButtonEventArgs e)
     {
-        dragStart = e.GetPosition(Tasks); dragItem = null;
         if (e.OriginalSource is not DependencyObject node || Ancestor<DataGridRow>(node)?.Item is not TaskSpec t) return;
-        if (Ancestor<DataGridRowHeader>(node) != null) dragItem = t;
         if (Ancestor<DataGridCell>(node)?.Column is DataGridTextColumn { Binding: Binding { ConverterParameter: string field } })
         {
             e.Handled = true;
             OpenEditor(t,field);
         }
-    }
-    void TaskMouseMove(object s, MouseEventArgs e)
-    {
-        if (busy || e.LeftButton != MouseButtonState.Pressed || dragItem == null) return;
-        var pos = e.GetPosition(Tasks);
-        if (Math.Abs(pos.X - dragStart.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(pos.Y - dragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
-        var item = dragItem; dragItem = null; DragDrop.DoDragDrop(Tasks, item, DragDropEffects.Move);
-    }
-    void TaskDrop(object s, DragEventArgs e)
-    {
-        if (selected == null || e.Data.GetData(typeof(TaskSpec)) is not TaskSpec t || e.OriginalSource is not DependencyObject node || Ancestor<DataGridRow>(node)?.Item is not TaskSpec target) return;
-        MoveTask(t, selected.Tasks.IndexOf(target)); e.Handled = true;
     }
     async void PrepareLogin(object s, RoutedEventArgs e)
     {

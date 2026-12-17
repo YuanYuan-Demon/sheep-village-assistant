@@ -55,7 +55,8 @@
             </UniformGrid>
           </StackPanel>
           <ListBox x:Name="Accounts" SelectionChanged="SelectAccount" ItemContainerStyle="{StaticResource AccountRow}" BorderThickness="0"
-                   Padding="0" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                   Padding="0" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                   VirtualizingPanel.IsVirtualizing="False" ScrollViewer.CanContentScroll="False">
             <ListBox.ItemTemplate>
               <DataTemplate>
                 <Grid>
@@ -232,7 +233,7 @@
                         ScrollViewer.CanContentScroll="False" ScrollViewer.HorizontalScrollBarVisibility="Disabled" PreviewKeyDown="TaskKeyDown"
                         GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#EDF1EF" Background="White" BorderThickness="0" Padding="0"
                         ColumnHeaderStyle="{StaticResource Header}" CellStyle="{StaticResource Cell}" ColumnHeaderHeight="35" RowHeight="42"
-                        CanUserResizeRows="False" AllowDrop="True" PreviewMouseLeftButtonDown="TaskMouseDown" PreviewMouseMove="TaskMouseMove" Drop="TaskDrop">
+                        CanUserResizeRows="False" PreviewMouseLeftButtonDown="TaskMouseDown">
                 <DataGrid.Resources>
                   <Style x:Key="{ComponentResourceKey ResourceId=DataGridSelectAllButtonStyle,TypeInTargetAssembly={x:Type DataGrid}}" TargetType="Button">
                     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border Background="#F3F7F5" CornerRadius="6,0,0,6"/></ControlTemplate></Setter.Value></Setter>
