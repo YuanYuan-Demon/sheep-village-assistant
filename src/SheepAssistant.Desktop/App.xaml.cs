@@ -6,6 +6,8 @@ public partial class App : Application
     FileStream? instance;
     protected override void OnStartup(StartupEventArgs e)
     {
+        // Ignore legacy autostart requests before opening the profile or taking the instance lock.
+        if (e.Args.Contains("--tray")) { Shutdown(); return; }
         try
         {
             if (e.Args.Length == 2 && e.Args[0] == "--wait-for-pid" && int.TryParse(e.Args[1],out var pid))
@@ -18,7 +20,6 @@ public partial class App : Application
             instance = new FileStream(Path.Combine(dir, "instance.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         }
         catch { MessageBox.Show("羊村助手已运行，或本机配置目录不可用。"); Shutdown(1); return; }
-        if (e.Args.Contains("--wait-for-pid")) { try { if (DesktopLifecycle.AutoStart) DesktopLifecycle.SetAutoStart(true); } catch { } }
         base.OnStartup(e);
     }
     protected override void OnExit(ExitEventArgs e) { instance?.Dispose(); base.OnExit(e); }

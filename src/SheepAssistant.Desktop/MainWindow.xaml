@@ -33,7 +33,7 @@
         <StackPanel DockPanel.Dock="Bottom">
           <ContentControl Content="{StaticResource Meadow}" HorizontalContentAlignment="Stretch" MaxHeight="174"/>
           <UniformGrid Rows="1" Margin="8,9">
-            <Button Style="{StaticResource Flat}" Tag="&#xE713;" Content="后台设置" Click="BackgroundClick"/>
+            <Button Style="{StaticResource Flat}" Tag="&#xE713;" Content="更新设置" Click="UpdateSettingsClick"/>
             <Button Style="{StaticResource Flat}" Tag="&#xE895;" Content="检查更新" Click="UpdateClick"/>
           </UniformGrid>
         </StackPanel>

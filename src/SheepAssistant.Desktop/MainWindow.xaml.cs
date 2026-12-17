@@ -42,8 +42,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     internal LiveReorder TaskReorder { get; }
     internal LiveReorder AccountReorder { get; }
     List<string>? runLines;
-    DesktopLifecycle? lifecycle;
-    bool exitRequested, startupHandled, closed;
+    bool closeAfterStop, startupHandled, closed;
     readonly CancellationTokenSource lifetime = new();
     bool autoCheck = true;
     public MainWindow() : this(new ProfileStore()) { }
@@ -79,11 +78,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         Loaded += async (_, _) =>
         {
             if (startupHandled) return; startupHandled = true;
-            try { lifecycle = new DesktopLifecycle(() => Dispatcher.Invoke(ShowFromTray), () => Dispatcher.Invoke(vm.Cancel), () => Dispatcher.Invoke(ExitFromTray)); }
-            catch { Log("系统托盘初始化失败，窗口关闭将直接退出。"); }
-            if (lifecycle != null && Environment.GetCommandLineArgs().Contains("--tray")) Hide();
             if (configValid && profiles.Any(store.HasSession)) await Busy(RestoreAtStartupAsync);
-            if (autoCheck) await CheckOnStartup();
+            if (autoCheck && !closeAfterStop && !closed) await CheckOnStartup();
         };
         UpdateState();
     }
@@ -158,10 +154,15 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     }
     async Task Busy(Func<CancellationToken, Task> action, bool queue = false)
     {
-        if (busy) return;
+        if (busy || closeAfterStop || closed) return;
         try { await vm.RunExclusiveAsync(action,queue); }
         catch (Exception e) { Error(e); }
-        finally { UpdateState(); UpdateIdentity(); }
+        finally
+        {
+            UpdateState(); UpdateIdentity();
+            // Cancellation can complete inline inside Closing. Wait for that event to return.
+            if (closeAfterStop) _ = Dispatcher.InvokeAsync(() => { if (!closed && closeAfterStop) Close(); });
+        }
     }
     bool CommitTasks() => CloseEditor(true) && Tasks.CommitEdit(DataGridEditingUnit.Cell, true) && Tasks.CommitEdit(DataGridEditingUnit.Row, true);
     void ClearPending()
@@ -612,7 +613,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         timeField.Children.Add(new TextBlock { Text = "本机时间（HH:mm）", Style = (Style)FindResource("Caption"), Margin = new Thickness(0, 0, 0, 6) });
         timeField.Children.Add(at);
         var (dialog, save) = SettingsDialog("每日定时执行",
-            "请保持助手运行。到点后 5 分钟内空闲时，已保存的勾选账号并行执行各自的任务。单个账号失败不影响其他账号。执行可能消耗游戏资源，过期不补跑，失败不重试。",
+            "可最小化窗口，关闭助手后定时任务停止。到点后 5 分钟内空闲时，已保存的勾选账号并行执行各自的任务。单个账号失败不影响其他账号。执行可能消耗游戏资源，过期不补跑，失败不重试。",
             enabled, timeField, restore);
         save.Click += (_, _) =>
         {
@@ -626,7 +627,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     }
     async void ScheduleTick(object? s, EventArgs e)
     {
-        if (busy || modalDepth != 0 || !configValid || pending != null || !IsLoaded || !IsEnabled || schedule.DueDay(DateTime.Now) is not DateOnly day) return;
+        if (closed || closeAfterStop || busy || modalDepth != 0 || !configValid || pending != null || !IsLoaded || !IsEnabled || schedule.DueDay(DateTime.Now) is not DateOnly day) return;
         if (consideredDay == day) return;
         // Do not start unattended work while a dialog is open or another window is active.
         if (Application.Current.Windows.OfType<Window>().Any(w => w != this && w.IsVisible)) return;
@@ -688,14 +689,12 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             }
         },queue:true);
     }
-    void ShowFromTray() { Show(); if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); }
-    void ExitFromTray() { if (modalDepth != 0 || Application.Current.Windows.OfType<Window>().Any(w => w != this && w.IsVisible)) return; exitRequested = true; Close(); }
     async Task CheckOnStartup()
     {
         try
         {
             var release = await ReleaseUpdate.CheckAsync(lifetime.Token);
-            if (!closed && release != null) { Log("发现新版 " + release.Version + "，点击检查更新下载安装"); lifecycle?.Notify("发现新版本 " + release.Version); }
+            if (!closed && release != null) Log("发现新版 " + release.Version + "，点击检查更新下载安装");
         }
         catch (OperationCanceledException) { }
         catch { if (!closed) Log("启动时版本检查未完成，可手动检查更新。"); }
@@ -711,31 +710,45 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             if (Confirm("发现版本 " + release.Version + "，下载并校验后重启？旧版本文件保留。", "软件更新") != MessageBoxResult.Yes) return;
             next = await ReleaseUpdate.StageAsync(release,ct); Log("更新下载及校验完成");
         });
-        if (next == null) return;
+        if (next == null || closeAfterStop || closed) return;
         if (!Apply() || !TrySave()) { Log("配置未保存，不启动新版"); return; }
         try
         {
             var info = new ProcessStartInfo(next) { UseShellExecute = false };
             info.ArgumentList.Add("--wait-for-pid"); info.ArgumentList.Add(Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
-            Process.Start(info); exitRequested = true; Close();
+            Process.Start(info); Close();
         }
         catch (Exception ex) { Error(ex); }
     }
-    void BackgroundClick(object s, RoutedEventArgs e)
+    void UpdateSettingsClick(object s, RoutedEventArgs e)
     {
         if (busy) return;
-        var startup = new CheckBox { Content = "登录 Windows 时启动到系统托盘" };
         var check = new CheckBox { Content = "启动时自动检查正式更新", IsChecked = autoCheck };
-        try { startup.IsChecked = DesktopLifecycle.AutoStart; } catch (Exception ex) { Error(ex); }
-        var (dialog, save) = SettingsDialog("后台设置", "关闭窗口后助手会隐藏到托盘，定时任务仍可运行。要完全退出，请右键点击托盘图标，选择“退出”。", startup, check);
-        save.Click += (_,_) => { try { DesktopLifecycle.SetAutoStart(startup.IsChecked == true); store.SaveAutoCheck(check.IsChecked == true); autoCheck = check.IsChecked == true; dialog.Close(); } catch(Exception ex) { Error(ex); } };
+        var (dialog, save) = SettingsDialog("更新设置", "发现新版本时，助手会在运行日志中提示。点击“检查更新”并确认后才会下载安装。", check);
+        save.Click += (_,_) =>
+        {
+            try { store.SaveAutoCheck(check.IsChecked == true); autoCheck = check.IsChecked == true; dialog.Close(); }
+            catch (Exception ex) { Error(ex); }
+        };
         dialog.ShowDialog();
     }
     void OnClosing(object? s, CancelEventArgs e)
     {
-        if (!exitRequested && lifecycle != null) { e.Cancel = true; Hide(); return; }
-        if (busy) { e.Cancel = true; exitRequested = false; vm.Cancel(); Log("请在停止完成后从托盘退出"); return; }
-        if (configValid && !TrySave() && Confirm("配置未保存，仍然退出？", "确认") != MessageBoxResult.Yes) { e.Cancel = true; exitRequested = false; return; }
-        closed = true; lifetime.Cancel(); timer.Stop(); ClearPending(); sessions.Dispose(); lifecycle?.Dispose();
+        if (busy)
+        {
+            e.Cancel = true;
+            if (closeAfterStop) return;
+            closeAfterStop = true;
+            Status.Text = "正在停止并退出…";
+            vm.Cancel();
+            return;
+        }
+        if (configValid && !TrySave() && Confirm("配置未保存，仍然退出？", "确认") != MessageBoxResult.Yes)
+        {
+            e.Cancel = true;
+            closeAfterStop = false;
+            return;
+        }
+        closed = true; lifetime.Cancel(); timer.Stop(); ClearPending(); sessions.Dispose();
     }
 }

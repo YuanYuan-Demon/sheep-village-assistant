@@ -225,8 +225,14 @@ static class Program
             Check(BindingOperations.GetBinding(progress!, RangeBase.MaximumProperty)?.Mode == BindingMode.OneWay,
                 "read-only Total progress binding must be one-way");
             CheckRunningAccounts(main,bound,((MainViewModel)main.DataContext).Profiles.Single(p => p.Id == wrong.Id));
-            typeof(MainWindow).GetField("exitRequested", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(main, true);
-            main.Close();
+            Check(!app.Windows.Cast<Window>().Contains(main),"running window closed without another click");
+            var idleStore = new ProfileStore(Path.Combine(dir,"idle"));
+            idleStore.SaveAutoCheck(false);
+            var idle = new MainWindow(idleStore) { WindowStartupLocation = WindowStartupLocation.Manual,
+                ShowActivated = false, ShowInTaskbar = false, Left = -5000, Top = -5000 };
+            idle.Show();
+            idle.Close();
+            Check(!app.Windows.Cast<Window>().Contains(idle) && idleStore.Load().Count == 1,"idle close saves and exits instead of hiding");
             app.Shutdown();
             Console.WriteLine("All Windows desktop storage and dialog checks passed.");
         }
@@ -308,6 +314,16 @@ static class Program
             await preview.WaitAsync(timeout.Token);
             Check(!model.IsBusy && model.AccountProgress.Count == 2 &&
                 model.AccountProgress.Values.All(p => p.Phase == QueuePhase.Stopped),"stop cancels both accounts");
+            var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            main.Closed += (_,_) => closed.TrySetResult();
+            var running = main.RunPlan(false,false,[first,second],false);
+            while (model.AccountProgress.Values.Count(p => p.Phase == QueuePhase.RunningTask) < 2)
+                await Task.Delay(10,timeout.Token);
+            main.Close();
+            await Task.WhenAll(closed.Task,running).WaitAsync(timeout.Token);
+            Check(model.AccountProgress.Values.All(p => p.Phase == QueuePhase.Stopped) &&
+                !sessions.IsReady(first.Id,first.ExpectedUid) && !sessions.IsReady(second.Id,second.ExpectedUid),
+                "one close cancels both accounts and releases sessions before exiting");
         }).Task.Unwrap();
         _ = check.ContinueWith(_ => main.Dispatcher.BeginInvoke(new Action(() => frame.Continue = false)),TaskScheduler.Default);
         Dispatcher.PushFrame(frame);
