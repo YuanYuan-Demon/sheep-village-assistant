@@ -4,8 +4,8 @@
     xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
     xmlns:local="clr-namespace:SheepAssistant.Desktop"
     Title="羊村助手" Width="1320" Height="840" MinWidth="980" MinHeight="660" WindowStartupLocation="CenterScreen"
-    ExtendsContentIntoTitleBar="True" Background="#F3F6F4" Foreground="#20372F"
-    FontFamily="Microsoft YaHei UI" FontSize="13" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" Closing="OnClosing">
+    ExtendsContentIntoTitleBar="True" Background="{DynamicResource WorkspaceBackground}" Foreground="{DynamicResource Ink}"
+    FontFamily="{DynamicResource WorkspaceFont}" FontSize="13" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" Closing="OnClosing">
   <Window.Resources>
     <ResourceDictionary>
       <ResourceDictionary.MergedDictionaries>
@@ -18,7 +18,7 @@
       <local:LogConverter x:Key="LogPart"/>
     </ResourceDictionary>
   </Window.Resources>
-  <Grid Background="#F2F6F4">
+  <Grid Background="{StaticResource WorkspaceBackground}">
     <Grid.ColumnDefinitions>
       <ColumnDefinition Width="218" MinWidth="190" MaxWidth="310"/>
       <ColumnDefinition Width="*" MinWidth="750"/>

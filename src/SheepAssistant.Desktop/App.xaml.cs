@@ -19,7 +19,13 @@ public partial class App : Application
             Directory.CreateDirectory(dir);
             instance = new FileStream(Path.Combine(dir, "instance.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         }
-        catch { MessageBox.Show("羊村助手已运行，或本机配置目录不可用。"); Shutdown(1); return; }
+        catch
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            WorkspaceDialog.ShowMessage(null, "羊村助手", "羊村助手已运行，或本机配置目录不可用。", warning: true);
+            Shutdown(1);
+            return;
+        }
         base.OnStartup(e);
     }
     protected override void OnExit(ExitEventArgs e) { instance?.Dispose(); base.OnExit(e); }

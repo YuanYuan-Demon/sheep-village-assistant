@@ -1,6 +1,6 @@
-using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using SheepAssistant.Core;
@@ -8,7 +8,7 @@ using SheepAssistant.Core;
 namespace SheepAssistant.Desktop;
 
 // Dedicated Edge WebView2 data directory; never reads the user's ordinary browser profile.
-public sealed class BrowserLoginWindow : Wpf.Ui.Controls.FluentWindow
+public sealed class BrowserLoginWindow : WorkspaceDialog
 {
     readonly WebView2 browser = new();
     readonly TextBlock status = new() { Text = "正在初始化浏览器…", TextWrapping = TextWrapping.Wrap };
@@ -22,13 +22,37 @@ public sealed class BrowserLoginWindow : Wpf.Ui.Controls.FluentWindow
     {
         folder = profileFolder;
         Title = "羊友论坛 · 浏览器登录"; Width = 1040; Height = 760; MinWidth = 620; MinHeight = 500;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        var layout = new DockPanel { Margin = new Thickness(12) }; Content = layout;
-        var top = new StackPanel { Margin = new Thickness(0,0,0,8) };
-        top.Children.Add(new TextBlock { Text = "在论坛页面手动登录，包括验证码或安全提问。仅使用此账号专属浏览器资料，登录后点击连接游戏。论坛 Cookie 可能由浏览器保留，可在助手内清除。", TextWrapping = TextWrapping.Wrap });
-        var bar = new WrapPanel(); bar.Children.Add(home); bar.Children.Add(connect);
-        var cancel = new Button { Content = "取消" }; cancel.Click += (_,_) => Close(); bar.Children.Add(cancel);
-        top.Children.Add(bar); top.Children.Add(status); DockPanel.SetDock(top,Dock.Top); layout.Children.Add(top); layout.Children.Add(browser);
+        SizeToContent = SizeToContent.Manual;
+        ResizeMode = ResizeMode.CanResize;
+        DialogTitleBar.ShowMaximize = DialogTitleBar.CanMaximize = true;
+        home.Style = (Style)FindResource("Action");
+        connect.Style = (Style)FindResource("Primary");
+        status.Style = (Style)FindResource("Caption");
+        var description = new TextBlock
+        {
+            Text = "在论坛页面手动登录，包括验证码或安全提问。仅使用此账号专属浏览器资料，登录后点击连接游戏。论坛 Cookie 可能由浏览器保留，可在助手内清除。",
+            TextWrapping = TextWrapping.Wrap
+        };
+        var cancel = new Button { Content = "取消", Style = (Style)FindResource("Action"), IsCancel = true };
+        var bar = new WrapPanel { Margin = new Thickness(0, 12, 0, 9) };
+        home.Margin = connect.Margin = new Thickness(0, 0, 8, 0);
+        bar.Children.Add(home);
+        bar.Children.Add(connect);
+        bar.Children.Add(cancel);
+        var top = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
+        top.Children.Add(description);
+        top.Children.Add(bar);
+        top.Children.Add(status);
+        var layout = new DockPanel();
+        DockPanel.SetDock(top, Dock.Top);
+        layout.Children.Add(top);
+        layout.Children.Add(new Border
+        {
+            BorderBrush = (Brush)FindResource("Line"),
+            BorderThickness = new Thickness(1),
+            Child = browser
+        });
+        Body = layout;
         home.Click += (_,_) => browser.CoreWebView2?.Navigate(BrowserCookies.Forum.AbsoluteUri);
         connect.Click += async (_,_) => await ConnectAsync();
         Loaded += async (_,_) => await InitializeAsync();

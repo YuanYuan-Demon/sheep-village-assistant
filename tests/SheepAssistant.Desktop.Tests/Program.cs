@@ -160,6 +160,7 @@ static class Program
             Check(!store.HasSession(wrong) && !store.HasSession(expired) &&
                 store.RestoreSession(profile,out var afterStartup) != null && afterStartup == until,"startup removes expired and mismatched sessions without extending expiry");
             Check(main.DataContext is MainViewModel && main.Content != null, "Fluent main window XAML and view model constructed");
+            CheckWorkspaceDialog(main);
             var username = (TextBox)main.FindName("Username");
             var byEmail = (RadioButton)main.FindName("ByEmail");
             var byUsername = (RadioButton)main.FindName("ByUsername");
@@ -272,6 +273,33 @@ static class Program
     static void ClickButton(FrameworkElement view, string name) =>
         ((Button)view.FindName(name)).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
     static void ClickItem(MenuItem item) => item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent,item));
+    static void CheckWorkspaceDialog(MainWindow owner)
+    {
+        foreach (var accept in new[] { false, true })
+        {
+            var interaction = owner.Dispatcher.InvokeAsync(() =>
+            {
+                var dialog = owner.OwnedWindows.OfType<WorkspaceDialog>().Single(window => window.IsVisible);
+                try
+                {
+                    Check(dialog.Background.ToString() == owner.Background.ToString() &&
+                          Equals(dialog.FontFamily, owner.FontFamily), "dialog shares workspace background and font");
+                    var body = (StackPanel)((Border)dialog.FindName("Card")).Child;
+                    var actions = ((StackPanel)body.Children[1]).Children.OfType<Button>().ToArray();
+                    Check(actions[0].IsCancel && actions[1].IsDefault, "confirmation has cancel and default actions");
+                    if (accept)
+                        actions[1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent, actions[1]));
+                }
+                finally
+                {
+                    if (dialog.IsVisible) dialog.Close();
+                }
+            }, DispatcherPriority.ApplicationIdle);
+            var result = WorkspaceDialog.ShowMessage(owner, "确认联网执行", "确认继续？", confirm: true, warning: true);
+            interaction.Task.GetAwaiter().GetResult();
+            Check(result == accept, "only explicit confirmation accepts the dialog");
+        }
+    }
     static void CheckVisitQueue(MainWindow window, ProfileStore store)
     {
         window.UpdateLayout();

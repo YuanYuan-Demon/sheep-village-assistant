@@ -1,5 +1,7 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <SolidColorBrush x:Key="WorkspaceBackground" Color="#F2F6F4"/>
+  <FontFamily x:Key="WorkspaceFont">Microsoft YaHei UI</FontFamily>
   <SolidColorBrush x:Key="Pine" Color="#12745A"/>
   <SolidColorBrush x:Key="Ink" Color="#20372F"/>
   <SolidColorBrush x:Key="Quiet" Color="#61746E"/>

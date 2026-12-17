@@ -137,7 +137,11 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     MessageBoxResult Confirm(string message, string title, MessageBoxImage icon = MessageBoxImage.Question)
     {
         modalDepth++;
-        try { return MessageBox.Show(this, message, title, MessageBoxButton.YesNo, icon); }
+        try
+        {
+            return WorkspaceDialog.ShowMessage(this, title, message, confirm: true, warning: icon == MessageBoxImage.Warning)
+                ? MessageBoxResult.Yes : MessageBoxResult.No;
+        }
         finally { modalDepth--; }
     }
     void Error(Exception e) => Log(e is OperationCanceledException ? "已停止，请核对在途请求的游戏状态。" :
@@ -572,22 +576,17 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         try { Directory.CreateDirectory(store.HistoryFolder); Process.Start(new ProcessStartInfo(store.HistoryFolder) { UseShellExecute = true }); }
         catch (Exception ex) { Error(ex); }
     }
-    (Window Dialog, Button Save) SettingsDialog(string title, string note, params FrameworkElement[] fields)
+    (WorkspaceDialog Dialog, Button Save) SettingsDialog(string title, string note, params FrameworkElement[] fields)
     {
-        var dialog = new Window
-        {
-            Owner = this, Title = title, Width = 460, SizeToContent = SizeToContent.Height,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize,
-            Background = Brushes.White, FontFamily = FontFamily, FontSize = FontSize, Foreground = (Brush)FindResource("Ink")
-        };
-        var panel = new StackPanel { Margin = new Thickness(24, 20, 24, 20) };
-        dialog.Content = panel;
+        var dialog = new WorkspaceDialog { Owner = this, Title = title };
+        var panel = new StackPanel();
+        dialog.Body = panel;
         foreach (var field in fields)
         {
             if (field is CheckBox box)
             {
                 box.Style = (Style)FindResource("Tick");
-                box.Content = new TextBlock { Text = box.Content.ToString(), Margin = new Thickness(8, 0, 0, 0) };
+                box.Content = new TextBlock { Text = box.Content.ToString(), Foreground = (Brush)FindResource("Ink"), Margin = new Thickness(8, 0, 0, 0) };
             }
             field.Margin = new Thickness(0, 0, 0, 16);
             panel.Children.Add(field);
@@ -618,9 +617,14 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             enabled, timeField, restore);
         save.Click += (_, _) =>
         {
-            if (!TimeOnly.TryParseExact(at.Text, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time)) { MessageBox.Show(dialog, "时间格式应为 HH:mm"); return; }
+            if (!TimeOnly.TryParseExact(at.Text, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time))
+            {
+                WorkspaceDialog.ShowMessage(dialog, "定时设置", "时间格式应为 HH:mm", warning: true);
+                at.Focus();
+                return;
+            }
             var next = new DailySchedule { Enabled = enabled.IsChecked == true, At = time, RestoreSavedAccounts = restore.IsChecked == true };
-            if (next.Enabled && MessageBox.Show(dialog, "确认允许每天自动执行联网写入任务？", "定时授权", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+            if (next.Enabled && !WorkspaceDialog.ShowMessage(dialog, "定时授权", "确认允许每天自动执行联网写入任务？", confirm: true, warning: true)) return;
             try { store.SaveSchedule(next); schedule = next; UpdateState(); dialog.DialogResult = true; }
             catch (Exception ex) { Error(ex); }
         };
