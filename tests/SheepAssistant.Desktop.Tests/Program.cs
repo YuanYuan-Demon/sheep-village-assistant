@@ -108,9 +108,19 @@ static class Program
             {
                 var panel = new TaskEditor(new TaskSpec { Kind = kind });
                 var selector = (ComboBox)panel.FindName("Kind");
-                Check(selector.Items.Count == 2 && Equals(selector.SelectedValue,kind), "task kind selection independent of enum ordinal");
+                Check(selector.Items.Count == 3 && Equals(selector.SelectedValue,kind), "task kind selection independent of enum ordinal");
+                Check((((StackPanel)panel.FindName("Visits")).Visibility == Visibility.Visible) == (kind == TaskKind.VisitRewards), "visit instructions");
                 Check((((Grid)panel.FindName("Workers")).Visibility == Visibility.Visible) == (kind == TaskKind.Workers) &&
                       (((StackPanel)panel.FindName("Wolves")).Visibility == Visibility.Visible) == (kind == TaskKind.Wolves), "task settings visibility");
+                if (kind == TaskKind.VisitRewards)
+                {
+                    ((TextBox)panel.FindName("MaxWolves")).Text = "-1";
+                    Check(panel.TryRead(out var visit) && visit.Kind == kind && visit.Options.MaxWolves == 60,"visit task ignores hidden inputs");
+                    var values = new TaskValueConverter();
+                    foreach (var column in new[] { "MaxWolves", "Strategy", "MaxHires", "Budget", "MinPower", "Reserve" })
+                        Check(Equals(values.Convert(visit,typeof(string),column,System.Globalization.CultureInfo.InvariantCulture),"—"),"hide unrelated visit settings");
+                    continue;
+                }
                 var amount = (TextBox)panel.FindName(kind == TaskKind.Workers ? "Budget" : "MaxWolves");
                 amount.Text = "-1";
                 Check(!panel.TryRead(out _), "invalid inline task amount");
@@ -228,15 +238,45 @@ static class Program
             Check(!app.Windows.Cast<Window>().Contains(main),"running window closed without another click");
             var idleStore = new ProfileStore(Path.Combine(dir,"idle"));
             idleStore.SaveAutoCheck(false);
+            idleStore.Save([new AccountProfile { Name = "拜访测试", Tasks = [] }]);
             var idle = new MainWindow(idleStore) { WindowStartupLocation = WindowStartupLocation.Manual,
                 ShowActivated = false, ShowInTaskbar = false, Left = -5000, Top = -5000 };
             idle.Show();
+            CheckVisitQueue(idle,idleStore);
             idle.Close();
             Check(!app.Windows.Cast<Window>().Contains(idle) && idleStore.Load().Count == 1,"idle close saves and exits instead of hiding");
             app.Shutdown();
             Console.WriteLine("All Windows desktop storage and dialog checks passed.");
         }
         finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+    }
+    static void CheckVisitQueue(MainWindow window, ProfileStore store)
+    {
+        window.UpdateLayout();
+        var types = (ComboBox)window.FindName("TaskTypes");
+        types.SelectedItem = types.Items.Cast<ITaskHandler>().Single(item => item.Kind == TaskKind.VisitRewards);
+        var add = ((StackPanel)types.Parent).Children.OfType<Button>().Single(button => Equals(button.Content,"添加任务"));
+        Check(add.IsEnabled && types.Text == "访问好友奖励","visit reward is selectable");
+        add.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,add));
+        add.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,add));
+        var save = (Button)window.FindName("SaveButton");
+        save.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,save));
+        var saved = store.Load().Single();
+        Check(saved.Tasks.Count == 2 && saved.Tasks.All(t => t.Enabled && t.Kind == TaskKind.VisitRewards),
+            "visit queue persists independently of the old tasks");
+        var demo = (Button)window.FindName("DemoButton");
+        window.Dispatcher.InvokeAsync(() => demo.Command.Execute(null));
+        window.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => {}));
+        var vm = (MainViewModel)window.DataContext;
+        Check(!vm.IsBusy && vm.Completed == 2 && vm.Total == 2,"demo completed both visit tasks");
+        var lines = ((ListBox)window.FindName("Logs")).Items.Cast<LogEntry>().Where(entry => entry.AccountId == saved.Id)
+            .Select(entry => entry.Text).ToList();
+        Check(lines.Any(s => s.Contains("本次确认领取 4 份")) && lines.Any(s => s.Contains("本次确认领取 0 份")),
+            "second visit task cannot claim the same friends twice");
+        var file = Directory.GetFiles(store.HistoryFolder,"*.json").Single();
+        var history = System.Text.Json.JsonSerializer.Deserialize<RunHistory>(File.ReadAllBytes(file))!;
+        Check(history.Mode == "离线模拟" && history.Outcome == "成功" && lines.All(history.Lines.Contains),
+            "history includes the confirmed visit counts");
     }
     sealed class PausedSession(string uid) : IGameSession
     {

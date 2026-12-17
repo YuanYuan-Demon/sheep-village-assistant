@@ -17,7 +17,7 @@
     <StackPanel>
       <Grid>
         <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="1.2*" MinWidth="107" MaxWidth="155"/>
+          <ColumnDefinition Width="1.2*" MinWidth="143" MaxWidth="155"/>
           <ColumnDefinition Width="5.8*"/>
         </Grid.ColumnDefinitions>
         <StackPanel Margin="0,0,8,0">
@@ -54,6 +54,10 @@
         <StackPanel Grid.Column="1" x:Name="Wolves" HorizontalAlignment="Left" Width="150">
           <TextBlock Text="最大敲狼数量" Style="{StaticResource LabelText}"/>
           <TextBox x:Name="MaxWolves" Style="{StaticResource Field}"/>
+        </StackPanel>
+        <StackPanel Grid.Column="1" x:Name="Visits" VerticalAlignment="Center" Margin="12,0,0,0">
+          <TextBlock Text="自动领取每日拜访银币" FontWeight="SemiBold" Foreground="{StaticResource Pine}"/>
+          <TextBlock Text="跳过自己和已领取的好友，达到游戏每日上限后停止。" Style="{StaticResource Caption}" Margin="0,5,0,0"/>
         </StackPanel>
       </Grid>
       <DockPanel Margin="0,9,0,0">

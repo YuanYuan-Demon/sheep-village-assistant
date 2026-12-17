@@ -11,7 +11,10 @@ public sealed class AccountStateConverter : IMultiValueConverter
     {
         if (values[0] is not AccountProfile p) return "";
         if (values.Length > 2 && values[2] is IReadOnlyDictionary<Guid,QueueProgress> states && states.TryGetValue(p.Id,out var state))
-            return $"{MainViewModel.Describe(state)}  {state.Completed}/{state.Total}";
+        {
+            var label = state.Phase == QueuePhase.TaskCompleted ? "已完成" : MainViewModel.Describe(state);
+            return $"{label}  {state.Completed}/{state.Total}";
+        }
         if (values[1] is IReadOnlySet<Guid> ready && ready.Contains(p.Id)) return "已登录";
         return p.ExpectedUid.Length == 0 ? "待绑定" : "未登录";
     }
@@ -33,8 +36,8 @@ public sealed class TaskValueConverter : IValueConverter
         return parameter switch
         {
             "Kind" => TaskLabels.Name(task.Kind),
-            "MaxWolves" => task.Kind == TaskKind.Workers ? "—" : o.MaxWolves.ToString(),
-            _ when task.Kind == TaskKind.Wolves => "—",
+            "MaxWolves" => task.Kind == TaskKind.Wolves ? o.MaxWolves.ToString() : "—",
+            _ when task.Kind != TaskKind.Workers => "—",
             "Strategy" => StrategyTitle(o.Strategy),
             "Budget" => o.Budget.ToString("N0", CultureInfo.InvariantCulture),
             "Reserve" => o.Reserve.ToString("N0", CultureInfo.InvariantCulture),

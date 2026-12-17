@@ -208,7 +208,7 @@
           <DockPanel>
             <DockPanel DockPanel.Dock="Top" Height="60">
               <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                <ComboBox x:Name="TaskTypes" Width="136" Height="34" DisplayMemberPath="Title" VerticalAlignment="Center" FontSize="13"/>
+                <ComboBox x:Name="TaskTypes" Width="148" Height="34" DisplayMemberPath="Title" VerticalAlignment="Center" FontSize="13"/>
                 <Button Style="{StaticResource Subtle}" Content="添加任务" Tag="&#xE710;" Click="AddRegisteredTask" Margin="7,0,0,0"/>
                 <Border Style="{StaticResource Divider}"/>
                 <Button x:Name="OverviewButton" Style="{StaticResource Flat}" Content="总览显示" Tag="&#xE8FD;" Click="OpenMenu" ToolTip="选择总览显示的参数列">
@@ -275,7 +275,7 @@
                       </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                   </DataGridTemplateColumn>
-                  <DataGridTemplateColumn Header="任务" Width="1.5*" MinWidth="94" IsReadOnly="True">
+                  <DataGridTemplateColumn Header="任务" Width="1.5*" MinWidth="113" IsReadOnly="True">
                     <DataGridTemplateColumn.CellTemplate>
                       <DataTemplate>
                         <Button Style="{StaticResource Flat}" Padding="0" Foreground="{StaticResource Pine}" Click="ExpandTask"

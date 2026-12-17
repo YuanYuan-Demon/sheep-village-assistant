@@ -43,6 +43,10 @@ Check(Data.Id(Data.Row((await rpc.CallAsync("user.get", null, ct)).Data).Get("ui
 attempts = 0;
 await Fails(() => rpc.CallAsync("user.catch_slave", Obj(("slave_id", "b")), ct), "write ambiguity");
 Check(attempts == 1, "writes must not retry");
+attempts = 0;
+await Fails(() => rpc.CallAsync("user.get_umap", Obj(("uid", "b")), ct), "visit receipt lost");
+Check(attempts == 1, "entering a friend's map must not retry");
+await VisitRewardChecks.RunAsync(config);
 using var badReceipt = new RpcSession(config, (bytes, method, attempt, _) =>
 {
     var req = Unpack(bytes);
@@ -64,7 +68,7 @@ Check(visited is { Hires: 0, Wolves: 2 }, "wolf execute result");
 var again = await FriendTasks.RunAsync(demo, "one", spec, true, _ => {}, ct);
 var visitedAgain = await FriendTasks.RunAsync(demo, "one", wolfSpec, true, _ => {}, ct);
 Check(again.Hires == 0 && visitedAgain.Wolves == 0, "already processed");
-Check(TaskRegistry.Default.All.Select(h => h.Kind).SequenceEqual([TaskKind.Workers,TaskKind.Wolves]), "only two independent tasks");
+Check(TaskRegistry.Default.All.Select(h => h.Kind).SequenceEqual([TaskKind.Workers,TaskKind.Wolves,TaskKind.VisitRewards]), "three independent tasks");
 await Fails(() => FriendTasks.RunAsync(demo,"one",new TaskSpec { Kind = (TaskKind)0 },true,_ => {},ct), "legacy type cannot execute");
 foreach (var reverse in new[] { false, true })
 {

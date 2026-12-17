@@ -4,7 +4,7 @@ using static SheepAssistant.Core.Data;
 namespace SheepAssistant.Core;
 
 // Value 0 is reserved for importing old profiles.
-public enum TaskKind { Workers = 1, Wolves = 2 }
+public enum TaskKind { Workers = 1, Wolves = 2, VisitRewards = 3 }
 public enum Strategy { HighLevel = 1, LowLevel = 2, DiscountOnly = 3 }
 public sealed record TaskOptions
 {
@@ -44,7 +44,11 @@ public sealed record AccountProfile
     public bool Enabled { get; set; } = true;
     public List<TaskSpec> Tasks { get; set; } = [new() { Kind = TaskKind.Workers }, new() { Kind = TaskKind.Wolves }];
 }
-public sealed record TaskResult(int Hires, long Silver, int Wolves, int Skipped);
+public sealed record TaskResult(int Hires, long Silver, int Wolves, int Skipped)
+{
+    public int Visits { get; init; }
+    public bool Preview { get; init; }
+}
 public static class FriendTasks
 {
     public record Rules(long Full, long Grab, long Base, double Rate);
@@ -92,9 +96,23 @@ public static class FriendTasks
         var v = row.Get("slaves");
         return v is null or List<object?> { Count: 0 } ? [] : Row(v).Keys.ToHashSet(StringComparer.Ordinal);
     }
+    internal static Dictionary<string, Dictionary<string, object?>> ParseFriends(object? payload, string owner)
+    {
+        var list = Data.Array(payload is Dictionary<string, object?> d ? d.Get("friends") : payload);
+        var friends = new Dictionary<string, Dictionary<string, object?>>();
+        foreach (var item in list.OfType<Dictionary<string, object?>>())
+        {
+            var uid = Id(item.Get("uid"));
+            if (uid.Length > 0 && uid != owner) friends.TryAdd(uid, item);
+        }
+        if (list.Count > 0 && friends.Count == 0 && !list.All(x => x is Dictionary<string, object?> f && Id(f.Get("uid")) == owner))
+            throw new InvalidDataException("无法读取好友 UID");
+        return friends;
+    }
     public static async Task<TaskResult> RunAsync(IGameSession session, string expectedUid, TaskSpec spec, bool execute, Action<string> log, CancellationToken stop)
     {
         spec.Options.Validate(); if (!Enum.IsDefined(spec.Kind) || string.IsNullOrWhiteSpace(expectedUid)) throw new InvalidDataException("任务或账号无效");
+        if (spec.Kind == TaskKind.VisitRewards) return await VisitRewards.RunAsync(session,expectedUid,execute,log,stop);
         var opt = spec.Options; int hires = 0, wolves = 0, skipped = 0; long silver = 0;
         async Task<Reply> Call(string method, Dictionary<string, object?>? args = null)
         {
@@ -125,15 +143,7 @@ public static class FriendTasks
             if (spies.Count == 0 || opt.MaxWolves == 0) return new(0, 0, 0, 0);
         }
         var payload = (await Call("user.get_friends", Obj(("uid", owner)))).Data;
-        var list = Data.Array(payload is Dictionary<string, object?> d ? d.Get("friends") : payload);
-        var friends = new Dictionary<string, Dictionary<string, object?>>();
-        foreach (var item in list.OfType<Dictionary<string, object?>>())
-        {
-            var uid = Id(item.Get("uid"));
-            if (uid.Length > 0 && uid != owner) friends.TryAdd(uid, item);
-        }
-        if (list.Count > 0 && friends.Count == 0 && !list.All(x => x is Dictionary<string, object?> f && Id(f.Get("uid")) == owner))
-            throw new InvalidDataException("无法读取好友 UID");
+        var friends = ParseFriends(payload, owner);
         var ranked = worker
             ? friends.OrderBy(x => Number(x.Value.Get("level")) < 1)
                 .ThenBy(x => opt.Strategy == Strategy.LowLevel ? Number(x.Value.Get("level")) : -Number(x.Value.Get("level")))

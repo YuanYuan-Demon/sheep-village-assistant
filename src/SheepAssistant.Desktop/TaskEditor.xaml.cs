@@ -45,9 +45,15 @@ public partial class TaskEditor : UserControl
     {
         bool hires = Equals(Kind.SelectedValue, TaskKind.Workers);
         Workers.Visibility = hires ? Visibility.Visible : Visibility.Collapsed;
-        Wolves.Visibility = hires ? Visibility.Collapsed : Visibility.Visible;
+        Wolves.Visibility = Equals(Kind.SelectedValue, TaskKind.Wolves) ? Visibility.Visible : Visibility.Collapsed;
+        Visits.Visibility = Equals(Kind.SelectedValue, TaskKind.VisitRewards) ? Visibility.Visible : Visibility.Collapsed;
         Hint.Foreground = (Brush)FindResource("Quiet");
-        Hint.Text = hires ? "预算和预留按银币计算" : "只处理好友名单中的间谍狼";
+        Hint.Text = Kind.SelectedValue switch
+        {
+            TaskKind.Workers => "预算和预留按银币计算",
+            TaskKind.Wolves => "只处理好友名单中的间谍狼",
+            _ => "预览只估算奖励，不进入好友地图"
+        };
     }
 
     public void FocusField(string? key)
@@ -81,7 +87,7 @@ public partial class TaskEditor : UserControl
                 options.MinPower = Number(MinPower,"最低力量");
                 options.MaxHires = (int)Number(MaxHires,"最大雇佣",int.MaxValue);
             }
-            else options.MaxWolves = (int)Number(MaxWolves,"最大敲狼",int.MaxValue);
+            else if (kind == TaskKind.Wolves) options.MaxWolves = (int)Number(MaxWolves,"最大敲狼",int.MaxValue);
             result = original with { Kind = kind, Options = options };
             return true;
         }

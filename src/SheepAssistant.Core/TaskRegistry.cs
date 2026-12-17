@@ -22,7 +22,8 @@ public sealed class TaskRegistry
     public static TaskRegistry Default { get; } = new(new ITaskHandler[]
     {
         new FriendTaskHandler(TaskKind.Workers),
-        new FriendTaskHandler(TaskKind.Wolves)
+        new FriendTaskHandler(TaskKind.Wolves),
+        new FriendTaskHandler(TaskKind.VisitRewards)
     });
     sealed class FriendTaskHandler(TaskKind kind) : ITaskHandler
     {
@@ -32,6 +33,7 @@ public sealed class TaskRegistry
         {
             TaskKind.Workers => $"抓苦工完成，雇佣 {r.Hires} 人，估价 {r.Silver} 银币，跳过 {r.Skipped} 人",
             TaskKind.Wolves => $"敲狼完成，敲狼 {r.Wolves} 只，跳过 {r.Skipped} 人",
+            TaskKind.VisitRewards => r.Preview ? $"访问好友奖励预览，可领取 {r.Visits} 份" : $"访问好友奖励完成，本次确认领取 {r.Visits} 份",
             _ => throw new InvalidDataException("未知好友任务")
         };
         public void Validate(TaskSpec spec)

@@ -5,6 +5,7 @@ public sealed class DemoSession(string uid) : IGameSession
     readonly DateTimeOffset now = DateTimeOffset.Parse("2026-12-16T00:00:00Z");
     readonly Dictionary<string, object?> slaves = Obj();
     readonly List<object?> spies = ["a", "c"];
+    readonly List<object?> claims = [];
     long gold = 20000;
     public List<string> Calls { get; } = [];
     Dictionary<string, object?> Friend(string id) => id switch
@@ -20,16 +21,27 @@ public sealed class DemoSession(string uid) : IGameSession
         stop.ThrowIfCancellationRequested(); Calls.Add(method); args ??= Obj();
         object? data = method switch
         {
-            "sys.get_config" => Obj(("system_simple", Obj(("slave_full_time", 1000), ("slave_catch_time", 600), ("slave_friend_price", 7), ("slave_friend_free_price", .1)))),
-            "user.get" => args.TryGetValue("uid", out var f) ? Friend(Data.Id(f)) : Obj(("uid", uid), ("name", "离线角色"), ("gold", gold), ("slave_max", 3), ("visit_fids", spies.ToList())),
+            "sys.get_config" => Obj(("system_simple", Obj(("slave_full_time", 1000), ("slave_catch_time", 600), ("slave_friend_price", 7), ("slave_friend_free_price", .1),
+                ("bonus_fids_max_num", 10), ("bonus_fids_factor", new List<object?> { 500, 250 })))),
+            "user.get" => args.TryGetValue("uid", out var f) ? Friend(Data.Id(f)) : Obj(("uid", uid), ("name", "离线角色"), ("gold", gold), ("slave_max", 3), ("visit_fids", spies.ToList()), ("bonus_fids", claims.ToList())),
             "user.get_friends" => Obj(("friends", new[] { "a", "b", "c", "d" }.Select(x => (object?)Friend(x)).ToList())),
             "user.get_slaves" => Obj(("slaves", slaves)),
-            "user.get_umap" => Obj(("mid", 1)),
+            "user.get_umap" => EnterMap(Data.Id(args.Get("uid"))),
             "user.catch_slave" => Hire(Data.Id(args.Get("slave_id"))),
             "user.visit_friend" => Visit(Data.Id(args.Get("fid"))),
             _ => throw new InvalidOperationException("未知模拟请求")
         };
         return Task.FromResult(new Reply(data, now));
+    }
+    object EnterMap(string id)
+    {
+        Friend(id);
+        if (id != uid && claims.Count < 10 && !claims.Contains(id))
+        {
+            gold += 500 + 250 * claims.Count;
+            claims.Add(id);
+        }
+        return Obj(("mid", 1));
     }
     object Hire(string id)
     {

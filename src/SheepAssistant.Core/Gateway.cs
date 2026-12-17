@@ -62,8 +62,9 @@ public sealed record GatewayConfig(Uri Base, string SessionName, string SessionV
 }
 public sealed class RpcSession(GatewayConfig config, Func<byte[], string, int, CancellationToken, Task<byte[]>> send, int delayMs = 1000, IDisposable? owned = null) : IGameSession
 {
-    static readonly HashSet<string> Reads = ["sys.get_config", "user.get", "user.get_friends", "user.get_slaves", "user.get_umap"];
-    static readonly HashSet<string> Writes = ["user.catch_slave", "user.visit_friend"];
+    static readonly HashSet<string> Reads = ["sys.get_config", "user.get", "user.get_friends", "user.get_slaves"];
+    // Loading a friend's map may credit the daily visit bonus. Never replay an ambiguous visit.
+    static readonly HashSet<string> Writes = ["user.catch_slave", "user.visit_friend", "user.get_umap"];
     readonly SemaphoreSlim gate = new(1, 1);
     long seq;
     public async Task<Reply> CallAsync(string method, Dictionary<string, object?>? args, CancellationToken stop)
@@ -89,7 +90,7 @@ public sealed class RpcSession(GatewayConfig config, Func<byte[], string, int, C
                     if (r.Target != id + "/onResult" || !Equals(row.Get("method"), method) || !Equals(rp.Get("actionID"), action))
                         throw new InvalidDataException("回执与请求不匹配");
                     foreach (var k in new[] { "uid", "fid", "slave_id" })
-                        if (p.ContainsKey(k) && (rp.ContainsKey(k) || k == "fid") && Data.Id(rp.Get(k)) != Data.Id(p[k])) throw new InvalidDataException("回执目标不匹配");
+                        if (p.ContainsKey(k) && (rp.ContainsKey(k) || k == "fid" || method == "user.get_umap") && Data.Id(rp.Get(k)) != Data.Id(p[k])) throw new InvalidDataException("回执目标不匹配");
                     var code = Data.Number(row.Get("return_code"));
                     if (method == "user.get_umap" && code == 504) throw new ReadFailure("地图返回 504");
                     if (code != 0 || row.Get("server_now") is not DateTimeOffset now || row.Get("data") is null or false)
