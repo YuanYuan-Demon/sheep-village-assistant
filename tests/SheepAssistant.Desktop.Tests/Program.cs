@@ -1,5 +1,7 @@
 using System.IO;
 using System.Net;
+using System.Reflection;
+using System.Windows.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -83,7 +85,8 @@ static class Program
             Check(Directory.GetFiles(store.HistoryFolder, "*.json").Length == 1, "history persistence");
             Check(store.LoadAutoCheck(),"automatic version check default");
             store.SaveAutoCheck(false); Check(!store.LoadAutoCheck(),"version check opt out");
-            Check(ReleaseUpdate.IsNewer(new Version(2,1,0),new Version(2,0,0,0)) && !ReleaseUpdate.IsNewer(new Version(2,0,0),new Version(2,0,0,0)), "version comparison");
+            Check(ReleaseUpdate.Current == new Version(1,0,0,0), "application version is 1.0.0");
+            Check(ReleaseUpdate.IsNewer(new Version(1,1,0),new Version(1,0,0,0)) && !ReleaseUpdate.IsNewer(new Version(1,0,0),new Version(1,0,0,0)), "version comparison");
             Check(ReleaseUpdate.SafeEntryPath(dir,"bin/SheepAssistant.exe").StartsWith(dir), "valid update path");
             bool rejected = false; try { ReleaseUpdate.SafeEntryPath(dir,"../evil.exe"); } catch (InvalidDataException) { rejected = true; }
             Check(rejected,"update traversal rejected");
@@ -140,7 +143,8 @@ static class Program
             main.ShowActivated = false;
             main.Left = main.Top = -5000;
             main.Show();
-            main.Dispatcher.Invoke(() => { },System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            main.UpdateLayout();
+            app.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => { }));
             Check(((MainViewModel)main.DataContext).ReadyAccounts.SetEquals([profile.Id]) &&
                 opened.Count == 2 && opened.All(game => game.Calls.SequenceEqual(["user.get"])), "startup only verifies UID and refuses mismatches");
             Check(!store.HasSession(wrong) && !store.HasSession(expired) &&
@@ -220,6 +224,7 @@ static class Program
                 "read-only Completed progress binding must be one-way");
             Check(BindingOperations.GetBinding(progress!, RangeBase.MaximumProperty)?.Mode == BindingMode.OneWay,
                 "read-only Total progress binding must be one-way");
+            typeof(MainWindow).GetField("exitRequested", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(main, true);
             main.Close();
             app.Shutdown();
             Console.WriteLine("All Windows desktop storage and dialog checks passed.");
