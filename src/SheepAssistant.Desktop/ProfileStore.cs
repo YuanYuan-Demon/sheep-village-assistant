@@ -13,6 +13,7 @@ public sealed class ProfileStore
     public bool LoadAutoCheck() => !File.Exists(AutoCheckFile) || JsonSerializer.Deserialize<bool>(File.ReadAllBytes(AutoCheckFile));
     public void SaveAutoCheck(bool value) => Write(AutoCheckFile,JsonSerializer.SerializeToUtf8Bytes(value));
     public string BrowserFolder(Guid id) => Path.Combine(folder,"browser",id.ToString("N"));
+    public string PasswordLoginFolder(Guid id) => Path.Combine(folder,"private-login",id.ToString("N"));
     public void ClearBrowser(Guid id) { var path = BrowserFolder(id); if (Directory.Exists(path)) Directory.Delete(path,true); }
     public static string LegacyFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SheepAssistant","forum.bin");
     public static (string Username,string Password) ReadLegacy(string path)

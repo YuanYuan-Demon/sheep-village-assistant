@@ -7,6 +7,7 @@ using static SheepAssistant.Core.Amf;
 namespace SheepAssistant.Core;
 
 public sealed class ReadFailure(string message) : Exception(message);
+public sealed class GameLoginPending(string message) : InvalidOperationException(message);
 public record Reply(object? Data, DateTimeOffset Now);
 public interface IGameSession : IDisposable
 {
@@ -33,12 +34,16 @@ public static class Data
 public sealed record GatewayConfig(Uri Base, string SessionName, string SessionValue, string Pf, string Publish, string Key)
 {
     public static readonly Uri Game = new("https://tdsheep.tdsheepvillage.com/");
-    public static GatewayConfig Parse(string html)
+    public static GatewayConfig Parse(string html, bool? hasGameCookies = null)
     {
         if (html.Length > 2000000) throw new InvalidDataException("游戏启动页过大");
         var source = Regex.Replace(html, @"<!--[\s\S]*?-->", "").Replace("&amp;", "&", StringComparison.OrdinalIgnoreCase).Replace(@"\/", "/");
-        if (Regex.IsMatch(source, "尚未登[录陆]") || !Regex.IsMatch(source, @"flashvars|TDSheepMain\.swf|\.addVariable\s*\(", RegexOptions.IgnoreCase))
-            throw new InvalidDataException("未找到游戏启动参数，请重新登录");
+        if (Regex.IsMatch(source, "尚未登[录陆]"))
+            throw new GameLoginPending(hasGameCookies == false
+                ? "论坛已登录，但没有适用于游戏站点的 Cookie。请使用浏览器登录。"
+                : "游戏站点未识别登录状态。可在「浏览器登录」中进入游戏入口后点击「登录完成，连接游戏」。");
+        if (!Regex.IsMatch(source, @"flashvars|TDSheepMain\.swf|\.addVariable\s*\(", RegexOptions.IgnoreCase))
+            throw new InvalidDataException("游戏页面未包含启动参数，请通过浏览器登录查看游戏入口提示。");
         string Find(string name)
         {
             var found = new HashSet<string>(StringComparer.Ordinal);
@@ -100,17 +105,33 @@ public sealed class RpcSession(GatewayConfig config, Func<byte[], string, int, C
     }
     public void Dispose() { owned?.Dispose(); gate.Dispose(); }
 }
+public enum LoginMethod { Username, Email }
+
+public static class LoginFields
+{
+    // Older profiles did not store a login method.
+    public static LoginMethod Infer(string value) => value.Contains('@') ? LoginMethod.Email : LoginMethod.Username;
+    public static string Field(this LoginMethod method) => method switch
+    {
+        LoginMethod.Username => "username",
+        LoginMethod.Email => "email",
+        _ => throw new InvalidDataException("未知登录方式")
+    };
+}
+
 public sealed class ForumLogin : IDisposable
 {
     static readonly Uri Origin = new("https://www.tdsheepvillage.com/");
     static readonly Uri Home = new(Origin, "forum.php");
     static readonly Uri Login = new(Origin, "member.php?mod=logging&action=login");
     readonly HttpClient client;
+    readonly CookieContainer jar;
     public ForumLogin(CookieContainer? cookies = null, HttpMessageHandler? testTransport = null)
     {
-        client = new HttpClient(testTransport ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = true, CookieContainer = cookies ?? new CookieContainer(), AutomaticDecompression = DecompressionMethods.All }) { Timeout = Timeout.InfiniteTimeSpan };
+        jar = cookies ?? new CookieContainer(300, 100, 8192);
+        client = new HttpClient(testTransport ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = true, CookieContainer = jar, AutomaticDecompression = DecompressionMethods.All }) { Timeout = Timeout.InfiniteTimeSpan };
     }
-    string hash = "", challenge = "";
+    string hash = "", challenge = "", cookieTime = "";
     Uri? action;
     bool submitted, handedOff;
     static string Match(string s, string pattern) => Regex.Match(s, pattern, RegexOptions.IgnoreCase).Groups[1].Value;
@@ -143,17 +164,32 @@ public sealed class ForumLogin : IDisposable
                 return ((int)r.StatusCode, buffer.ToArray(), r.Content.Headers.ContentType?.MediaType ?? "");
             }
             catch (OperationCanceledException) when (!stop.IsCancellationRequested) { throw new ReadFailure("读取超时"); }
-            catch (HttpRequestException) { throw new ReadFailure("网络连接失败"); }
+            catch (HttpRequestException ex)
+            {
+                throw new ReadFailure(ex.HttpRequestError switch
+                {
+                    HttpRequestError.NameResolutionError => "域名解析失败",
+                    HttpRequestError.SecureConnectionError => "无法建立安全连接",
+                    HttpRequestError.ConnectionError => "连接中断或无法连接",
+                    _ => "网络连接失败"
+                });
+            }
             catch (IOException) { throw new ReadFailure("网络读取失败"); }
         }
     }
     async Task<string> Page(Uri u, CancellationToken stop)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, u);
-        req.Headers.Referrer = Login;
-        var r = await Request(req, 20000, 2000000, stop);
-        if (r.Status != 200) throw new InvalidDataException("无法读取登录页面");
-        return System.Text.Encoding.UTF8.GetString(r.Bytes);
+        req.Headers.Referrer = u == GatewayConfig.Game ? Origin : Login;
+        var stage = u == GatewayConfig.Game ? "游戏启动页" : u == Home ? "论坛登录状态" : "论坛登录页";
+        try
+        {
+            var r = await Request(req, 20000, 2000000, stop);
+            if (r.Status is 408 or 502 or 503 or 504) throw new ReadFailure("HTTP " + r.Status);
+            if (r.Status != 200) throw new InvalidDataException("无法读取" + stage + " HTTP " + r.Status);
+            return System.Text.Encoding.UTF8.GetString(r.Bytes);
+        }
+        catch (ReadFailure e) { throw new ReadFailure($"读取{stage}失败（{e.Message}）"); }
     }
     public async Task<byte[]> PrepareAsync(CancellationToken stop)
     {
@@ -162,11 +198,15 @@ public sealed class ForumLogin : IDisposable
         var form = Match(page, "(<form\\b[^>]*\\bname=\"login\"[^>]*>[\\s\\S]*?</form>)");
         var path = Match(form, "action=\"([^\"]+)\"");
         hash = Field(form, "formhash"); challenge = Match(form, @"updateseccode\('(\w+)'");
+        cookieTime = Field(form, "cookietime");
         if (path.Length == 0 || !Regex.IsMatch(hash, @"^\w{4,64}$") || !form.Contains("name=\"password\"") || !form.Contains("name=\"username\"") ||
             (Regex.IsMatch(form, "secqaa_|seccode_", RegexOptions.IgnoreCase) && challenge.Length == 0)) throw new InvalidDataException("论坛表单改变或需要额外验证");
         var url = Site(path, "/member.php");
         if (Query(url, "mod") != "logging" || Query(url, "action") != "login" || Query(url, "loginsubmit") != "yes" || !Regex.IsMatch(Query(url, "loginhash"), @"^\w{1,64}$"))
             throw new InvalidDataException("论坛表单地址无效");
+        // Discuz ajaxpost appends this flag before submitting the login form.
+        if (form.Contains("ajaxpost(", StringComparison.OrdinalIgnoreCase) && Query(url, "inajax").Length == 0)
+            url = new UriBuilder(url) { Query = url.Query.TrimStart('?') + "&inajax=1" }.Uri;
         if (challenge.Length == 0) { action = url; return []; }
         var js = await Page(new Uri(Origin, "misc.php?mod=seccode&action=update&idhash=" + challenge + "&" + RandomNumberGenerator.GetInt32(int.MaxValue) + "&modid=member::logging"), stop);
         var src = Match(js, "<img\\b[^>]*\\bsrc=\"([^\"]+)\"");
@@ -178,12 +218,14 @@ public sealed class ForumLogin : IDisposable
         if (r.Status != 200 || r.Bytes.Length == 0 || !Regex.IsMatch(r.Media, @"^image/(gif|png|jpeg|bmp)$", RegexOptions.IgnoreCase)) throw new InvalidDataException("验证码图片无效");
         action = url; return r.Bytes;
     }
-    public async Task<IGameSession> LoginAsync(string user, string password, string code, CancellationToken stop)
+    public async Task<IGameSession> LoginAsync(string user, string password, string code, CancellationToken stop, LoginMethod? method = null, bool remember = false)
     {
         if (action is null || submitted || string.IsNullOrWhiteSpace(user) || password.Length == 0 || (challenge.Length != 0 && string.IsNullOrWhiteSpace(code)))
             throw new InvalidOperationException("请先刷新登录表单并填写登录信息");
         submitted = true;
-        var form = new Dictionary<string, string> { ["formhash"] = hash, ["referer"] = Home.AbsoluteUri, ["loginfield"] = user.Contains('@') ? "email" : "username", ["username"] = user.Trim(), ["password"] = password, ["questionid"] = "0", ["answer"] = "", ["loginsubmit"] = "true" };
+        var form = new Dictionary<string, string> { ["formhash"] = hash, ["referer"] = Home.AbsoluteUri, ["loginfield"] = (method ?? LoginFields.Infer(user)).Field(), ["username"] = user.Trim(), ["password"] = password, ["questionid"] = "0", ["answer"] = "", ["loginsubmit"] = "true" };
+        if (remember && int.TryParse(cookieTime, out var seconds) && seconds is > 0 and <= 2592000)
+            form["cookietime"] = cookieTime;
         if (challenge.Length != 0) { form["seccodehash"] = challenge; form["seccodemodid"] = "member::logging"; form["seccodeverify"] = code.Trim(); }
         using var req = new HttpRequestMessage(HttpMethod.Post, action) { Content = new FormUrlEncodedContent(form) };
         req.Headers.Referrer = Login; req.Headers.TryAddWithoutValidation("Origin", Origin.GetLeftPart(UriPartial.Authority));
@@ -196,7 +238,8 @@ public sealed class ForumLogin : IDisposable
         if (handedOff) throw new InvalidOperationException("当前登录会话已使用");
         var html = await Page(Home, stop);
         if (!Regex.IsMatch(html, "<a\\b[^>]*href=[\"'][^\"']*action=logout", RegexOptions.IgnoreCase)) throw new InvalidDataException("论坛未确认登录，请检查登录状态；安全提问可使用浏览器登录");
-        var gateway = GatewayConfig.Parse(await Page(GatewayConfig.Game, stop));
+        bool hasGameCookies = jar.GetCookies(GatewayConfig.Game).Count != 0;
+        var gateway = GatewayConfig.Parse(await Page(GatewayConfig.Game, stop), hasGameCookies);
         var session = new RpcSession(gateway, async (bytes, method, attempt, ct) =>
         {
             using var message = new HttpRequestMessage(HttpMethod.Post, gateway.Address) { Content = new ByteArrayContent(bytes) };

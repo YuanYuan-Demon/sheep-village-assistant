@@ -70,16 +70,13 @@ public sealed class BrowserLoginWindow : Wpf.Ui.Controls.FluentWindow
         IGameSession? session = null;
         try
         {
-            // Read only this app-created browser context. Filter to the two game origins.
-            var cookies = await browser.CoreWebView2.CookieManager.GetCookiesAsync("");
-            if (closed) return;
-            var jar = BrowserCookies.Import(cookies.Select(c => c.ToSystemNetCookie()));
-            using var login = new ForumLogin(jar);
-            session = await login.ResumeAsync(lifetime.Token);
+            var connection = await BrowserConnection.ConnectAsync(browser.CoreWebView2,lifetime.Token,message => status.Text = message);
+            session = connection.Session;
             lifetime.Token.ThrowIfCancellationRequested();
             Session = session; session = null; DialogResult = true;
         }
         catch (OperationCanceledException) { }
+        catch (ReadFailure ex) { if (!closed) status.Text = ex.Message + "，可直接重试连接。"; }
         catch { if (!closed) status.Text = "未能连接游戏。请确认论坛已登录，必要时进入游戏入口后再试。"; }
         finally { session?.Dispose(); connecting = false; if (!closed) connect.IsEnabled = home.IsEnabled = true; }
     }

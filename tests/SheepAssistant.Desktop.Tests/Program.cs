@@ -1,5 +1,9 @@
 using System.IO;
+using System.Net;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using SheepAssistant.Core;
 using SheepAssistant.Desktop;
 static class Program
@@ -9,10 +13,12 @@ static class Program
     static void Main(string[] args)
     {
         if (args.Length == 2 && args[0] == "--verify-publish") { VerifyPublish(args[1]).GetAwaiter().GetResult(); return; }
+        if (args.SequenceEqual(new[] { "--public-form" })) { CheckPublicForm(); return; }
         var dir = Path.Combine(Path.GetTempPath(), "sheep-desktop-tests-" + Guid.NewGuid().ToString("N"));
         try
         {
             var store = new ProfileStore(dir);
+            CheckBrowserConnection().GetAwaiter().GetResult();
             var profile = new AccountProfile { Name = "测试", Username = "test", ExpectedUid = "uid", Tasks = [new() { Kind = TaskKind.Wolves }, new() { Kind = TaskKind.Workers, Enabled = false }] };
             store.Save([profile]); var p = store.Load().Single();
             Check(p.Id == profile.Id && p.Tasks[0].Kind == TaskKind.Wolves && !p.Tasks[1].Enabled, "account and task order persistence");
@@ -60,11 +66,65 @@ static class Program
             store.ClearBrowser(profile.Id); Check(!Directory.Exists(browserFolder),"browser profile cleanup");
             var main = new MainWindow(store);
             Check(main.DataContext is MainViewModel && main.Content != null, "Fluent main window XAML and view model constructed");
+            Check(store.PasswordLoginFolder(profile.Id) != store.BrowserFolder(profile.Id) &&
+                store.PasswordLoginFolder(profile.Id) != store.PasswordLoginFolder(Guid.NewGuid()), "private password login isolation");
             main.Close();
             app.Shutdown();
             Console.WriteLine("All Windows desktop storage and dialog checks passed.");
         }
         finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+    }
+    static async Task CheckBrowserConnection()
+    {
+        int reads = 0;
+        var log = new List<string>();
+        var jar = new CookieContainer();
+        using var session = new DemoSession("mock");
+        var connected = await BrowserConnection.WaitForGameAsync(ct =>
+        {
+            if (++reads == 1) throw new GameLoginPending("mock");
+            if (reads == 2) throw new ReadFailure("mock network");
+            return Task.FromResult(((IGameSession)session,jar));
+        },default,log.Add);
+        Check(reads == 3 && log.Count == 2 && ReferenceEquals(connected.Cookies,jar) && session.Calls.Count == 0,
+            "delayed browser handoff and transient failure only retry reads");
+        using var stop = new CancellationTokenSource();
+        reads = 0;
+        try
+        {
+            await BrowserConnection.WaitForGameAsync(ct => { reads++; throw new GameLoginPending("mock"); },stop.Token,_ => stop.Cancel());
+            throw new Exception("browser connection cancellation ignored");
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { Check(reads == 1,"cancel browser retry"); }
+        reads = 0;
+        try
+        {
+            await BrowserConnection.WaitForGameAsync(ct => { reads++; throw new InvalidDataException("mock"); },default,null);
+            throw new Exception("invalid session accepted");
+        }
+        catch (InvalidDataException) { Check(reads == 1,"unverified forum cannot trigger retries"); }
+    }
+    static void CheckPublicForm()
+    {
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var window = new Window();
+        var handle = new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
+        Exception? error = null;
+        app.Startup += async (_, _) =>
+        {
+            try
+            {
+                using var form = new PasswordLogin(handle, Path.Combine(Path.GetTempPath(), "sheep-public-form-check"));
+                using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+                var bytes = await form.PrepareAsync(stop.Token);
+                Check(form.UsingBrowser && form.NeedsCode && bytes.AsSpan().StartsWith(new byte[]{137,80,78,71}), "WebView2 captcha");
+                Console.WriteLine("Public login form and captcha loaded. No credentials submitted.");
+            }
+            catch (Exception e) { error = e; }
+            finally { app.Shutdown(); }
+        };
+        app.Run();
+        if (error != null) throw error;
     }
     static async Task VerifyPublish(string publish)
     {

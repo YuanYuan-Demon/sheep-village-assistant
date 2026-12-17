@@ -12,6 +12,7 @@
   </PropertyGroup>
   <ItemGroup><Using Remove="System.Windows.Forms"/><Using Remove="System.Drawing"/></ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="SheepAssistant.Desktop.Tests" />
     <ProjectReference Include="../SheepAssistant.Core/SheepAssistant.Core.csproj" />
     <PackageReference Include="WPF-UI" Version="4.2.0" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
