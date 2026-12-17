@@ -21,15 +21,19 @@ public sealed class TaskRegistry
     public IReadOnlyList<ITaskHandler> All => handlers.Values.ToArray();
     public static TaskRegistry Default { get; } = new(new ITaskHandler[]
     {
-        new FriendTaskHandler(TaskKind.Both, "好友综合任务"),
-        new FriendTaskHandler(TaskKind.Workers, "抓苦工"),
-        new FriendTaskHandler(TaskKind.Wolves, "敲间谍狼")
+        new FriendTaskHandler(TaskKind.Workers),
+        new FriendTaskHandler(TaskKind.Wolves)
     });
-    sealed class FriendTaskHandler(TaskKind kind, string title) : ITaskHandler
+    sealed class FriendTaskHandler(TaskKind kind) : ITaskHandler
     {
         public TaskKind Kind => kind;
-        public string Title => title;
-        public string Summarize(TaskResult r) => $"完成：雇佣 {r.Hires}，估价 {r.Silver}，敲狼 {r.Wolves}，跳过 {r.Skipped}";
+        public string Title => TaskLabels.Name(kind);
+        public string Summarize(TaskResult r) => Kind switch
+        {
+            TaskKind.Workers => $"抓苦工完成，雇佣 {r.Hires} 人，估价 {r.Silver} 银币，跳过 {r.Skipped} 人",
+            TaskKind.Wolves => $"敲狼完成，敲狼 {r.Wolves} 只，跳过 {r.Skipped} 人",
+            _ => throw new InvalidDataException("未知好友任务")
+        };
         public void Validate(TaskSpec spec)
         {
             if (spec.Kind != Kind) throw new InvalidDataException("任务类型不匹配");

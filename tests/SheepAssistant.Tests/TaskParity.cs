@@ -22,34 +22,54 @@ static class TaskParity
         }
         using (var scenario = new Scenario())
         {
+            var waiting = new TaskCompletionSource<Reply>(TaskCreationOptions.RunContinuationsAsynchronously);
+            scenario.PendingRead = waiting.Task;
+            var lines = new List<string>();
+            var run = scenario.Run(new() { MaxHires = 1 }, TaskKind.Workers, execute:false, log:line =>
+            {
+                lines.Add(line);
+                if (lines.Count(x => x.Contains("正在核对")) == 2)
+                    waiting.TrySetResult(new Reply(scenario.Friends["b"],Now));
+            });
+            var result = await run.WaitAsync(TimeSpan.FromSeconds(12));
+            Check(scenario.FriendReads == 2 && result.Hires == 1 && scenario.Hired.Count == 0, "slow read progress must not repeat requests or mutate");
+            Check(lines.Any(x => x.Contains("1/4")) && lines.All(x => !x.Contains("间谍狼")) &&
+                !TaskRegistry.Default.Resolve(TaskKind.Workers).Summarize(result).Contains("敲狼"),"worker-only progress");
+        }
+        using (var scenario = new Scenario())
+        {
             scenario.Spy.AddRange(["a","me","stranger"]);
             var r = await scenario.Run(new());
-            Check(r.Hires==2 && r.Wolves==2 && scenario.Maps.Count==3 && scenario.Hired.SequenceEqual(new[]{"a","d"}),"dedup and combined visit");
+            Check(r.Hires==2 && r.Wolves==0 && scenario.Visits.Count==0 && scenario.Hired.SequenceEqual(new[]{"a","d"}),"dedup worker task");
+            var visits = await scenario.Run(new(),TaskKind.Wolves);
+            Check(visits.Wolves==2 && visits.Hires==0 && scenario.Visits.SequenceEqual(["a","c"]),"dedup wolf task");
         }
         using (var scenario = new Scenario { Slots=0 })
         {
             var r = await scenario.Run(new(),execute:false);
-            Check(r.Hires==0 && r.Wolves==2 && scenario.Maps.Count==0 && scenario.Visits.Count==0,"full preview read only");
+            var visits = await scenario.Run(new(),TaskKind.Wolves,execute:false);
+            Check(r.Hires==0 && visits.Wolves==2 && scenario.Maps.Count==0 && scenario.Visits.Count==0,"full preview read only");
         }
         foreach(var opt in new[]{new TaskOptions{Budget=700},new TaskOptions{Reserve=19300}})
         {
             using var scenario = new Scenario(); var r=await scenario.Run(opt);
-            Check(r.Hires==1 && r.Silver==690 && r.Wolves==2 && scenario.Hired.Single()=="d","budget and reserve");
+            Check(r.Hires==1 && r.Silver==690 && r.Wolves==0 && scenario.Hired.Single()=="d","budget and reserve");
         }
         using (var scenario = new Scenario { Rate=.2 })
         {
-            var r=await scenario.Run(new()); Check(r.Hires==0 && r.Wolves==2,"discount rate changed");
+            var r=await scenario.Run(new()); Check(r.Hires==0 && r.Wolves==0,"discount rate changed");
         }
         using (var scenario = new Scenario())
         {
             scenario.OnMap = id => { if(id=="a") scenario.Friends["a"]["catch_by"]=scenario.Friends["b"]["catch_by"]; };
             var r=await scenario.Run(new(){MinPower=0,Budget=20000});
-            Check(!scenario.Hired.Contains("a") && r.Wolves==2,"price changed after map");
+            Check(!scenario.Hired.Contains("a") && r.Wolves==0,"price changed after map");
         }
         using (var scenario = new Scenario())
         {
             scenario.Friends["b"]["level"]=20;
-            await scenario.Run(new(){Strategy=Strategy.LowLevel,MinPower=0,MaxHires=1,MaxWolves=1});
+            await scenario.Run(new(){Strategy=Strategy.LowLevel,MinPower=0,MaxHires=1});
+            await scenario.Run(new(){MaxWolves=1},TaskKind.Wolves);
             Check(scenario.Hired.Single()=="b" && scenario.Visits.Single()=="a","wolf ranking independent");
         }
         using (var scenario = new Scenario())
@@ -66,13 +86,15 @@ static class TaskParity
         public List<object?> Spy=["a","c"];
         public List<string> Hired=[],Maps=[],Visits=[];
         public Action<string>? OnMap;
+        public Task<Reply>? PendingRead;
+        public int FriendReads;
         public Dictionary<string,Dictionary<string,object?>> Friends = new()
         {
             ["a"]=Friend("a",70,112),["b"]=Friend("b",80,125),["c"]=Friend("c",55,95),["d"]=Friend("d",60,103)
         };
         static Dictionary<string,object?> Friend(string id,int lvl,int power) => Obj(("uid",id),("level",lvl),("power",power),("can_catch",true),("catch_by",id=="b"?Obj(("uid","other"),("time",Now.AddMinutes(-630))):Obj()));
         Dictionary<string,object?> Roster()=>Obj(("slaves",Hired.ToDictionary(x=>x,x=>(object?)Obj())));
-        public Task<TaskResult> Run(TaskOptions opts,TaskKind kind=TaskKind.Both,bool execute=true) => FriendTasks.RunAsync(this,"me",new TaskSpec{Kind=kind,Options=opts},execute,_=>{},default);
+        public Task<TaskResult> Run(TaskOptions opts,TaskKind kind=TaskKind.Workers,bool execute=true,Action<string>? log=null) => FriendTasks.RunAsync(this,"me",new TaskSpec{Kind=kind,Options=opts},execute,log ?? (_=>{}),default);
         public Task<Reply> CallAsync(string method,Dictionary<string,object?>? args,CancellationToken stop)
         {
             stop.ThrowIfCancellationRequested(); args??=Obj(); string id=Id(args.Get("uid"));
@@ -80,7 +102,9 @@ static class TaskParity
             switch(method)
             {
                 case "sys.get_config": data=Obj(("system_simple",Obj(("slave_full_time",1000),("slave_catch_time",600),("slave_friend_price",7),("slave_friend_free_price",Rate))));break;
-                case "user.get": data=id.Length>0?Friends[id]:Obj(("uid","me"),("gold",20000),("slave_max",Slots),("visit_fids",Spy.ToList()));break;
+                case "user.get":
+                    if (id.Length > 0 && ++FriendReads == 1 && PendingRead != null) return PendingRead;
+                    data=id.Length>0?Friends[id]:Obj(("uid","me"),("gold",20000),("slave_max",Slots),("visit_fids",Spy.ToList()));break;
                 case "user.get_friends": data=Friends.Values.Cast<object?>().Concat([Friends["a"]]).ToList();break;
                 case "user.get_slaves": data=Roster();break;
                 case "user.get_umap": Maps.Add(id); OnMap?.Invoke(id); data=Obj();break;

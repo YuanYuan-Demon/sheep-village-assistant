@@ -52,13 +52,36 @@ await Fails(() => badReceipt.CallAsync("user.get", null, ct), "mismatched receip
 
 using var demo = new DemoSession("one");
 var spec = new TaskSpec();
+var wolfSpec = new TaskSpec { Kind = TaskKind.Wolves };
 var preview = await FriendTasks.RunAsync(demo, "one", spec, false, _ => {}, ct);
-Check(preview.Hires == 2 && preview.Wolves == 2 && preview.Silver == 1552, "default preview");
+var wolfPreview = await FriendTasks.RunAsync(demo, "one", wolfSpec, false, _ => {}, ct);
+Check(preview.Hires == 2 && preview.Wolves == 0 && preview.Silver == 1552 && wolfPreview is { Wolves: 2, Hires: 0 }, "independent previews");
 Check(!demo.Calls.Contains("user.catch_slave") && !demo.Calls.Contains("user.visit_friend"), "preview must not write");
 var executed = await FriendTasks.RunAsync(demo, "one", spec, true, _ => {}, ct);
-Check(executed.Hires == 2 && executed.Wolves == 2, "execute result");
+Check(executed.Hires == 2 && executed.Wolves == 0 && !demo.Calls.Contains("user.visit_friend"), "worker execute result");
+var visited = await FriendTasks.RunAsync(demo, "one", wolfSpec, true, _ => {}, ct);
+Check(visited is { Hires: 0, Wolves: 2 }, "wolf execute result");
 var again = await FriendTasks.RunAsync(demo, "one", spec, true, _ => {}, ct);
-Check(again.Hires == 0 && again.Wolves == 0, "already processed");
+var visitedAgain = await FriendTasks.RunAsync(demo, "one", wolfSpec, true, _ => {}, ct);
+Check(again.Hires == 0 && visitedAgain.Wolves == 0, "already processed");
+Check(TaskRegistry.Default.All.Select(h => h.Kind).SequenceEqual([TaskKind.Workers,TaskKind.Wolves]), "only two independent tasks");
+await Fails(() => FriendTasks.RunAsync(demo,"one",new TaskSpec { Kind = (TaskKind)0 },true,_ => {},ct), "legacy type cannot execute");
+foreach (var reverse in new[] { false, true })
+{
+    var profile = new AccountProfile { ExpectedUid = "queue" };
+    Check(profile.Tasks.Select(t => t.Kind).SequenceEqual([TaskKind.Workers,TaskKind.Wolves]), "default queue order");
+    if (reverse) profile.Tasks.Reverse();
+    using var ordered = new AccountSessions();
+    var game = new DemoSession(profile.ExpectedUid);
+    ordered.Attach(profile,game,profile.ExpectedUid);
+    var steps = new List<QueueProgress>();
+    await new QueueRunner(ordered).RunAsync([profile],true,_ => {},ct,steps.Add);
+    var writes = game.Calls.Where(c => c is "user.catch_slave" or "user.visit_friend");
+    string[] expected = ["user.catch_slave","user.catch_slave","user.visit_friend","user.visit_friend"];
+    Check(writes.SequenceEqual(reverse ? expected.Reverse() : expected), "queue order controls all writes");
+    Check(steps.Where(x => x.Phase == QueuePhase.TaskCompleted).Select(x => x.TaskId).SequenceEqual(profile.Tasks.Select(t => (Guid?)t.Id)) &&
+        steps.Last() is { Completed: 2, Total: 2 }, "independent task progress");
+}
 using var invalid = new DemoSession("wrong");
 await Fails(() => FriendTasks.RunAsync(invalid, "one", spec, true, _ => {}, ct), "wrong UID");
 Check(invalid.Calls.SequenceEqual(new[] {"user.get"}), "UID mismatch must block writes");

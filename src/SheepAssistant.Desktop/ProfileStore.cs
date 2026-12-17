@@ -68,6 +68,19 @@ public sealed class ProfileStore
             x.AlternateLogin == null || !Enum.IsDefined(x.Method) ||
             x.Tasks.Any(t => t.Options == null || t.Id == Guid.Empty) || x.Tasks.Select(t => t.Id).Distinct().Count() != x.Tasks.Count))
             throw new InvalidDataException("配置结构无效");
+        // Old kind 0 bundled both actions. Expand in place for UI and scheduled runs.
+        // Persist the conversion on the next normal save, never on a read.
+        foreach (var profile in p)
+        {
+            var tasks = profile.Tasks;
+            for (int i = tasks.Count - 1; i >= 0; i--)
+            {
+                var legacy = tasks[i];
+                if ((int)legacy.Kind != 0) continue;
+                tasks[i] = legacy with { Kind = TaskKind.Workers };
+                tasks.Insert(i + 1, legacy with { Id = Guid.NewGuid(), Kind = TaskKind.Wolves, Options = legacy.Options with { } });
+            }
+        }
         return p;
     }
     public void Save(IEnumerable<AccountProfile> profiles) => Write(Config, JsonSerializer.SerializeToUtf8Bytes(profiles, json));

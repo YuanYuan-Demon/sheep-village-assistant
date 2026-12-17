@@ -3,7 +3,8 @@ using static SheepAssistant.Core.Amf;
 using static SheepAssistant.Core.Data;
 namespace SheepAssistant.Core;
 
-public enum TaskKind { Both, Workers, Wolves }
+// Value 0 is reserved for importing old profiles.
+public enum TaskKind { Workers = 1, Wolves = 2 }
 public enum Strategy { HighLevel = 1, LowLevel = 2, DiscountOnly = 3 }
 public sealed record TaskOptions
 {
@@ -25,7 +26,7 @@ public sealed record TaskSpec
     // WPF keeps selected items in a hash table while the row is being edited.
     public override int GetHashCode() => Id.GetHashCode();
     public bool Enabled { get; set; } = true;
-    public TaskKind Kind { get; set; } = TaskKind.Both;
+    public TaskKind Kind { get; set; } = TaskKind.Workers;
     public TaskOptions Options { get; set; } = new();
 }
 public sealed record AccountProfile
@@ -41,7 +42,7 @@ public sealed record AccountProfile
     public string LoginFor(LoginMethod mode) => mode == Method ? Username : AlternateLogin;
     public string ExpectedUid { get; set; } = "";
     public bool Enabled { get; set; } = true;
-    public List<TaskSpec> Tasks { get; set; } = [new()];
+    public List<TaskSpec> Tasks { get; set; } = [new() { Kind = TaskKind.Workers }, new() { Kind = TaskKind.Wolves }];
 }
 public sealed record TaskResult(int Hires, long Silver, int Wolves, int Skipped);
 public static class FriendTasks
@@ -102,11 +103,13 @@ public static class FriendTasks
         // Identity must be checked before any mutation, including after switching profiles.
         var self = Row((await Call("user.get")).Data); var owner = Id(self.Get("uid"));
         if (owner != expectedUid) throw new InvalidDataException("当前会话与配置 UID 不符，停止");
-        var config = spec.Kind == TaskKind.Wolves ? null : ParseRules((await Call("sys.get_config")).Data);
-        var spies = spec.Kind == TaskKind.Workers ? new HashSet<string>() : Data.Array(self.Get("visit_fids")).Select(Id).Where(x => x.Length > 0 && x != owner).ToHashSet();
+        bool worker = spec.Kind == TaskKind.Workers;
+        Rules? config = null;
+        HashSet<string> spies = [];
         long funds = 0, slots = 0, limit = 0; HashSet<string> roster = [];
-        if (config != null)
+        if (worker)
         {
+            config = ParseRules((await Call("sys.get_config")).Data);
             var gold = Number(self.Get("gold")); limit = Number(self.Get("slave_max"));
             if (gold < 0 || limit < 0) throw new InvalidDataException("无法确定银币或苦工上限");
             roster = Owned((await Call("user.get_slaves")).Data);
@@ -114,8 +117,13 @@ public static class FriendTasks
             slots = Math.Min(opt.MaxHires, Math.Max(0, limit - roster.Count));
             if (opt.Strategy == Strategy.DiscountOnly && config.Rate != 0.1) slots = 0;
             log($"本轮最多雇佣 {slots} 人，可用银币 {funds}");
+            if (slots == 0 || funds == 0) return new(0, 0, 0, 0);
         }
-        if (slots == 0 && spies.Count == 0) return new(0, 0, 0, 0);
+        else
+        {
+            spies = Data.Array(self.Get("visit_fids")).Select(Id).Where(x => x.Length > 0 && x != owner).ToHashSet();
+            if (spies.Count == 0 || opt.MaxWolves == 0) return new(0, 0, 0, 0);
+        }
         var payload = (await Call("user.get_friends", Obj(("uid", owner)))).Data;
         var list = Data.Array(payload is Dictionary<string, object?> d ? d.Get("friends") : payload);
         var friends = new Dictionary<string, Dictionary<string, object?>>();
@@ -126,31 +134,55 @@ public static class FriendTasks
         }
         if (list.Count > 0 && friends.Count == 0 && !list.All(x => x is Dictionary<string, object?> f && Id(f.Get("uid")) == owner))
             throw new InvalidDataException("无法读取好友 UID");
-        var ranked = friends.OrderByDescending(x => Number(x.Value.Get("power"))).ThenByDescending(x => Number(x.Value.Get("level"))).ToArray();
-        var targets = ranked.Where(x => spies.Contains(x.Key)).Take(opt.MaxWolves).Select(x => x.Key).ToHashSet();
-        if (slots > 0) ranked = ranked.OrderBy(x => Number(x.Value.Get("level")) < 1)
-            .ThenBy(x => opt.Strategy == Strategy.LowLevel ? Number(x.Value.Get("level")) : -Number(x.Value.Get("level")))
-            .ThenByDescending(x => Number(x.Value.Get("power"))).ToArray();
-        log($"好友 {ranked.Length} 人，目标间谍狼 {targets.Count} 只");
-        int failures = 0;
-        foreach (var (uid, summary) in ranked)
+        var ranked = worker
+            ? friends.OrderBy(x => Number(x.Value.Get("level")) < 1)
+                .ThenBy(x => opt.Strategy == Strategy.LowLevel ? Number(x.Value.Get("level")) : -Number(x.Value.Get("level")))
+                .ThenByDescending(x => Number(x.Value.Get("power"))).ToArray()
+            : friends.Where(x => spies.Contains(x.Key)).OrderByDescending(x => Number(x.Value.Get("power")))
+                .ThenByDescending(x => Number(x.Value.Get("level"))).Take(opt.MaxWolves).ToArray();
+        log(worker
+            ? $"好友 {ranked.Length} 人，正在按雇佣条件筛选"
+            : $"好友 {friends.Count} 人，目标间谍狼 {ranked.Length} 只");
+        int failures = 0, checkedFriends = 0;
+        using var progress = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        var tick = progress.WaitForNextTickAsync().AsTask();
+        for (int index = 0; index < ranked.Length; index++)
         {
             stop.ThrowIfCancellationRequested();
-            bool wolf = targets.Contains(uid); var power = Number(summary.Get("power"));
-            bool worker = config != null && slots > hires && funds > silver && !roster.Contains(uid) && (power < 0 || power >= opt.MinPower);
-            if (!wolf && !worker) continue;
+            var (uid, summary) = ranked[index];
+            if (worker)
+            {
+                if (hires >= slots || silver >= funds) break;
+                var power = Number(summary.Get("power"));
+                if (roster.Contains(uid) || (power >= 0 && power < opt.MinPower)) continue;
+            }
             Offer? offer = null; var label = SafeName(summary.Get("name")); if (label.Length == 0) label = "好友 " + uid;
             try
             {
                 if (execute || worker)
                 {
-                    var profile = await Call("user.get", Obj(("uid", uid))); var friend = Row(profile.Data);
+                    void ReportProgress() => log($"正在核对第 {index + 1}/{ranked.Length} 位好友，已读取 {checkedFriends} 人" +
+                        (slots == 0 ? "" : $"，{(execute ? "已" : "预计")}雇佣 {hires}/{slots} 人"));
+                    if (checkedFriends == 0 || tick.IsCompleted)
+                    {
+                        ReportProgress();
+                        if (tick.IsCompleted) tick = progress.WaitForNextTickAsync().AsTask();
+                    }
+                    // Show progress during slow reads without retrying or cancelling the in-flight RPC.
+                    var read = Call("user.get", Obj(("uid", uid)));
+                    while (!read.IsCompleted && await Task.WhenAny(read, tick) == tick)
+                    {
+                        ReportProgress();
+                        tick = progress.WaitForNextTickAsync().AsTask();
+                    }
+                    var profile = await read; var friend = Row(profile.Data);
                     if (Id(friend.Get("uid")) != uid) throw new InvalidDataException("好友资料与目标不符");
+                    checkedFriends++;
                     if (worker) offer = Quote(friend, owner, profile.Now, config!, opt);
                     var name = SafeName(friend.Get("name")); if (name.Length > 0) label = name;
                 }
                 if (offer != null && offer.Cost > funds - silver) offer = null;
-                if (!wolf && offer == null) { failures = 0; continue; }
+                if (worker && offer == null) { failures = 0; continue; }
                 if (execute)
                 {
                     await Call("user.get_umap", Obj(("uid", uid)));
@@ -162,18 +194,19 @@ public static class FriendTasks
                         if (check == null || check.Cost > offer.Cost || check.Rate > offer.Rate) { log(label + " 价格或状态变化，跳过雇佣"); offer = null; }
                         else offer = check;
                     }
-                    if (wolf)
+                    else if (!worker)
                     {
                         var current = Row((await Call("user.get")).Data);
                         if (Id(current.Get("uid")) != owner) throw new InvalidDataException("账号身份变化");
-                        wolf = Data.Array(current.Get("visit_fids")).Select(Id).Contains(uid);
+                        if (!Data.Array(current.Get("visit_fids")).Select(Id).Contains(uid)) { failures = 0; continue; }
                     }
                 }
             }
             catch (ReadFailure)
             {
                 skipped++; log(label + " 读取重试失败，跳过");
-                if (++failures >= 3) throw new InvalidOperationException($"连续三名好友读取失败，已停止；雇佣 {hires}、敲狼 {wolves}");
+                if (++failures >= 3) throw new InvalidOperationException("连续三名好友读取失败，已停止。" +
+                    (worker ? $"已雇佣 {hires} 人" : $"已敲狼 {wolves} 只"));
                 continue;
             }
             failures = 0;
@@ -184,7 +217,7 @@ public static class FriendTasks
                 if (roster.Count >= limit) slots = hires + 1;
             }
             if (offer != null) { hires++; silver += offer.Cost; log($"{label} {(execute ? "已确认" : "预计")}雇佣，估价 {offer.Cost} 银币"); }
-            if (wolf)
+            else if (!worker)
             {
                 if (execute) await Call("user.visit_friend", Obj(("fid", uid)));
                 wolves++; log(label + (execute ? " 已确认敲狼" : " 预计敲狼"));

@@ -20,7 +20,7 @@ public sealed class TaskSettingsWindow : Window
         root.Children.Add(new TextBlock { Text = "任务类型", FontWeight = FontWeights.Bold });
         foreach (var value in Enum.GetValues<TaskKind>()) kind.Items.Add(new ComboBoxItem { Content = TaskLabels.Name(value), Tag = value });
         foreach (var value in Enum.GetValues<Strategy>()) strategy.Items.Add(new ComboBoxItem { Content = TaskLabels.Name(value), Tag = value });
-        kind.SelectedIndex = (int)spec.Kind; strategy.SelectedIndex = (int)spec.Options.Strategy - 1; enabled.IsChecked = spec.Enabled;
+        kind.SelectedIndex = Array.IndexOf(Enum.GetValues<TaskKind>(), spec.Kind); strategy.SelectedIndex = (int)spec.Options.Strategy - 1; enabled.IsChecked = spec.Enabled;
         root.Children.Add(kind); root.Children.Add(enabled); root.Children.Add(workers); root.Children.Add(wolves);
         workers.Children.Add(new TextBlock { Text = "雇佣策略" }); workers.Children.Add(strategy);
         void Field(Panel panel, string label, TextBox box, long value)

@@ -19,6 +19,21 @@ static class Program
         {
             var store = new ProfileStore(dir);
             CheckBrowserConnection().GetAwaiter().GetResult();
+            var configPath = Path.Combine(dir,"profiles.json");
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(configPath, """
+                [{"Tasks":[{"Kind":2},{"Kind":0,"Enabled":false,"Options":{"Budget":345,"MaxWolves":7}},
+                            {"Kind":1},{"Kind":0}]}]
+                """);
+            var migrated = store.Load().Single();
+            var tasksAfter = migrated.Tasks;
+            Check(tasksAfter.Select(t => (int)t.Kind).SequenceEqual([2,1,2,1,1,2]) &&
+                  tasksAfter.Select(t => t.Enabled).SequenceEqual([true,false,false,true,true,true]), "expand legacy tasks in place");
+            Check(tasksAfter[1].Options.Budget == 345 && tasksAfter[2].Options.MaxWolves == 7 &&
+                !ReferenceEquals(tasksAfter[1].Options,tasksAfter[2].Options) && tasksAfter.Select(t => t.Id).Distinct().Count() == 6,
+                "independent settings and ids after migration");
+            store.Save([migrated]);
+            Check(store.Load().Single().Tasks.SequenceEqual(tasksAfter), "migration preserves ids on reload and does not expand twice");
             var profile = new AccountProfile { Name = "测试", Username = "test", ExpectedUid = "uid", Tasks = [new() { Kind = TaskKind.Wolves }, new() { Kind = TaskKind.Workers, Enabled = false }] };
             store.Save([profile]); var p = store.Load().Single();
             Check(p.Id == profile.Id && p.Tasks[0].Kind == TaskKind.Wolves && !p.Tasks[1].Enabled, "account and task order persistence");
