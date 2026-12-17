@@ -108,10 +108,13 @@ static class Program
             {
                 var panel = new TaskEditor(new TaskSpec { Kind = kind });
                 var selector = (ComboBox)panel.FindName("Kind");
-                Check(selector.Items.Count == 3 && Equals(selector.SelectedValue,kind), "task kind selection independent of enum ordinal");
+                Check(selector.Items.Count == Enum.GetValues<TaskKind>().Length && Equals(selector.SelectedValue,kind), "task kind selection independent of enum ordinal");
                 Check((((StackPanel)panel.FindName("Visits")).Visibility == Visibility.Visible) == (kind == TaskKind.VisitRewards), "visit instructions");
                 Check((((Grid)panel.FindName("Workers")).Visibility == Visibility.Visible) == (kind == TaskKind.Workers) &&
                       (((StackPanel)panel.FindName("Wolves")).Visibility == Visibility.Visible) == (kind == TaskKind.Wolves), "task settings visibility");
+                Check((((Grid)panel.FindName("MineSettings")).Visibility == Visibility.Visible) == (kind == TaskKind.MineHelp),
+                    "mine settings visibility");
+                if (kind == TaskKind.MineHelp) continue;
                 if (kind == TaskKind.VisitRewards)
                 {
                     ((TextBox)panel.FindName("MaxWolves")).Text = "-1";
@@ -161,6 +164,7 @@ static class Program
                 store.RestoreSession(profile,out var afterStartup) != null && afterStartup == until,"startup removes expired and mismatched sessions without extending expiry");
             Check(main.DataContext is MainViewModel && main.Content != null, "Fluent main window XAML and view model constructed");
             CheckWorkspaceDialog(main);
+            CheckMinePicker(main, store, profile.Id);
             var username = (TextBox)main.FindName("Username");
             var byEmail = (RadioButton)main.FindName("ByEmail");
             var byUsername = (RadioButton)main.FindName("ByUsername");
@@ -300,6 +304,45 @@ static class Program
             Check(result == accept, "only explicit confirmation accepts the dialog");
         }
     }
+    static void CheckMinePicker(MainWindow window, ProfileStore store, Guid owner)
+    {
+        var addTask = ((Button)window.FindName("AddTaskButton")).ContextMenu.Items.OfType<MenuItem>()
+            .Single(item => item.Tag is TaskKind.MineHelp);
+        ClickItem(addTask);
+        var editor = (TaskEditor)((ContentControl)window.FindName("TaskSettings")).Content;
+        var whitelist = (TextBox)editor.FindName("MineFriendUids");
+        whitelist.Text = "a，a";
+        ((ComboBox)editor.FindName("MineMode")).SelectedIndex = 1;
+        var picker = (Button)editor.FindName("PickMineFriends");
+        Check(picker.IsEnabled, "picker uses the current logged-in account");
+        var interaction = window.Dispatcher.InvokeAsync(() =>
+        {
+            var dialog = window.OwnedWindows.OfType<WorkspaceDialog>().Single(item => item.IsVisible);
+            try
+            {
+                var content = (DockPanel)((Border)dialog.FindName("Card")).Child;
+                content.Children.OfType<TextBox>().Single().Text = "好友 B";
+                var list = content.Children.OfType<ListBox>().Single();
+                Check(list.Items.Count == 1, "picker searches the current account's friend names");
+                list.SelectedIndex = 0;
+                var add = content.Children.OfType<StackPanel>().Single().Children.OfType<Button>().Single(button => button.IsDefault);
+                add.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, add));
+            }
+            finally
+            {
+                if (dialog.IsVisible) dialog.Close();
+            }
+        }, DispatcherPriority.ApplicationIdle);
+        ClickButton(editor, "PickMineFriends");
+        Check(interaction.Task.IsCompleted, "friend picker opened for the verified session");
+        interaction.Task.GetAwaiter().GetResult();
+        ClickButton(editor, "Save");
+        var saved = store.Load().Single(profile => profile.Id == owner).Tasks.Single(task => task.Kind == TaskKind.MineHelp);
+        Check(saved.Options.MineWhitelistOnly && saved.Options.MineFriendUids == "a\nb", "picker adds stable UIDs and saves deduplicated order and mode");
+        var tasks = (DataGrid)window.FindName("Tasks");
+        ClickItem(tasks.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "删除")));
+    }
+
     static void CheckVisitQueue(MainWindow window, ProfileStore store)
     {
         window.UpdateLayout();

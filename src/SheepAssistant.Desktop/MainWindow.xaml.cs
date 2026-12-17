@@ -180,6 +180,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         vm.UpdateReadyAccounts(sessions);
         var ready = selected != null && vm.ReadyAccounts.Contains(selected.Id);
+        if (CurrentEditor is { } editor) editor.CanPickMineFriends = ready;
         IdentityBadge.Visibility = selected == null ? Visibility.Collapsed : Visibility.Visible;
         IdentityBadge.Background = ready ? (Brush)FindResource("Mint") : Brushes.WhiteSmoke;
         Identity.Foreground = (Brush)FindResource(ready ? "Pine" : "Quiet");
@@ -355,7 +356,9 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         var (uid, name) = await sessions.IdentifyAsync(session, ct);
         if (p.ExpectedUid.Length > 0 && uid != p.ExpectedUid) throw new InvalidDataException("角色 UID 与配置不符，登录未切换");
-        if (profiles.Any(x => x.Id != p.Id && x.ExpectedUid == uid)) throw new InvalidDataException("此角色已绑定其他账号");
+        var existing = profiles.FirstOrDefault(x => x.Id != p.Id && x.ExpectedUid == uid);
+        if (existing != null)
+            throw new InvalidDataException($"游戏角色 UID {uid} 已绑定本机配置「{existing.Name}」。如要登录此角色，请切换到该配置。如要绑定其他角色，请核对论坛登录账号。");
         if (p.ExpectedUid.Length == 0 && Confirm($"确认绑定角色 {name}（UID {uid}）？", "核对角色") != MessageBoxResult.Yes) return false;
         ct.ThrowIfCancellationRequested();
         var previous = (p.ExpectedUid, p.Username, p.Method, p.AlternateLogin);

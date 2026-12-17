@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
@@ -121,6 +122,7 @@ public partial class MainWindow
         if (CurrentEditor is { } previous)
         {
             previous.Finished -= FinishEdit;
+            previous.MineFriendsRequested -= PickMineFriends;
             if (busy && previous.IsDirty) interruptedEditor = previous;
         }
         if (Tasks.SelectedItem is TaskSpec task)
@@ -128,6 +130,8 @@ public partial class MainWindow
             var editor = ReferenceEquals(interruptedEditor?.Original, task) ? interruptedEditor! : new TaskEditor(task);
             if (ReferenceEquals(editor, interruptedEditor)) interruptedEditor = null;
             editor.Finished += FinishEdit;
+            editor.MineFriendsRequested += PickMineFriends;
+            editor.CanPickMineFriends = selected != null && sessions.IsReady(selected.Id, selected.ExpectedUid);
             TaskSettings.Content = editor;
         }
         else TaskSettings.Content = new TextBlock
@@ -135,6 +139,71 @@ public partial class MainWindow
             Text = "选择左侧任务，查看和编辑参数", Style = (Style)FindResource("Caption"),
             HorizontalAlignment = HorizontalAlignment.Center
         };
+    }
+
+    sealed record MineFriendChoice(string Uid, string Name)
+    {
+        public string Label => Name.Length == 0 ? Uid : $"{Name}  ·  {Uid}";
+    }
+
+    async void PickMineFriends(TaskEditor editor)
+    {
+        if (busy || selected is not { } profile || !sessions.IsReady(profile.Id, profile.ExpectedUid)) return;
+        FriendIdentity[]? friends = null;
+        await Busy(async stop =>
+        {
+            var session = await sessions.SwitchAsync(profile, stop);
+            var roster = await FriendTasks.ReadRosterAsync(session, profile.ExpectedUid, stop);
+            stop.ThrowIfCancellationRequested();
+            friends = roster;
+        });
+        if (friends == null || closed || closeAfterStop || !ReferenceEquals(CurrentEditor, editor)) return;
+        if (friends.Length == 0)
+        {
+            WorkspaceDialog.ShowMessage(this, "好友白名单", "当前账号的好友列表为空。");
+            return;
+        }
+
+        var dialog = new WorkspaceDialog { Owner = this, Title = "添加矿山白名单好友" };
+        var layout = new DockPanel();
+        var filter = new TextBox { Style = (Style)FindResource("Field"), Margin = new Thickness(0, 0, 0, 8) };
+        AutomationProperties.SetName(filter, "搜索好友昵称或 UID");
+        var label = new TextBlock { Text = "搜索好友昵称或 UID", Style = (Style)FindResource("Caption"), Margin = new Thickness(0, 0, 0, 4) };
+        DockPanel.SetDock(label, Dock.Top);
+        DockPanel.SetDock(filter, Dock.Top);
+        layout.Children.Add(label);
+        layout.Children.Add(filter);
+        var choices = friends.Select(friend => new MineFriendChoice(friend.Uid, friend.Name))
+            .OrderBy(friend => friend.Name, StringComparer.CurrentCulture).ThenBy(friend => friend.Uid, StringComparer.Ordinal).ToList();
+        var list = new ListBox
+        {
+            ItemsSource = choices, DisplayMemberPath = nameof(MineFriendChoice.Label), SelectionMode = SelectionMode.Multiple,
+            Height = 240, ItemContainerStyle = (Style)FindResource("ListRow")
+        };
+        ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
+        var view = CollectionViewSource.GetDefaultView(choices);
+        filter.TextChanged += (_, _) =>
+        {
+            var search = filter.Text.Trim();
+            view.Filter = item => ((MineFriendChoice)item).Label.Contains(search, StringComparison.OrdinalIgnoreCase);
+        };
+        var add = new Button { Content = "添加所选", Style = (Style)FindResource("Primary"), IsDefault = true, IsEnabled = false };
+        var cancel = new Button { Content = "取消", Style = (Style)FindResource("Action"), IsCancel = true, Margin = new Thickness(0, 0, 8, 0) };
+        list.SelectionChanged += (_, _) => add.IsEnabled = list.SelectedItems.Count > 0;
+        add.Click += (_, _) => dialog.DialogResult = true;
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+        actions.Children.Add(cancel);
+        actions.Children.Add(add);
+        DockPanel.SetDock(actions, Dock.Bottom);
+        layout.Children.Add(actions);
+        layout.Children.Add(list);
+        dialog.Body = layout;
+        dialog.Loaded += (_, _) => filter.Focus();
+        if (dialog.ShowDialog() == true)
+        {
+            try { editor.AddMineFriends(list.SelectedItems.Cast<MineFriendChoice>().Select(friend => friend.Uid)); }
+            catch (System.IO.InvalidDataException ex) { Error(ex); }
+        }
     }
 
     void TaskSelectionChanged(object sender, SelectionChangedEventArgs e)

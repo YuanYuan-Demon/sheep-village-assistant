@@ -6,6 +6,7 @@ public sealed class DemoSession(string uid) : IGameSession
     readonly Dictionary<string, object?> slaves = Obj();
     readonly List<object?> spies = ["a", "c"];
     readonly List<object?> claims = [];
+    readonly List<object?> mineHelped = [];
     long gold = 20000;
     public List<string> Calls { get; } = [];
     Dictionary<string, object?> Friend(string id) => id switch
@@ -22,16 +23,35 @@ public sealed class DemoSession(string uid) : IGameSession
         object? data = method switch
         {
             "sys.get_config" => Obj(("system_simple", Obj(("slave_full_time", 1000), ("slave_catch_time", 600), ("slave_friend_price", 7), ("slave_friend_free_price", .1),
-                ("bonus_fids_max_num", 10), ("bonus_fids_factor", new List<object?> { 500, 250 })))),
+                ("bonus_fids_max_num", 10), ("bonus_fids_factor", new List<object?> { 500, 250 }))),
+                ("camp_system_simple", Obj(("create_mine_help_friends_num", 2), ("create_mine_help_max", 3)))),
             "user.get" => args.TryGetValue("uid", out var f) ? Friend(Data.Id(f)) : Obj(("uid", uid), ("name", "离线角色"), ("gold", gold), ("slave_max", 3), ("visit_fids", spies.ToList()), ("bonus_fids", claims.ToList())),
             "user.get_friends" => Obj(("friends", new[] { "a", "b", "c", "d" }.Select(x => (object?)Friend(x)).ToList())),
             "user.get_slaves" => Obj(("slaves", slaves)),
+            "user.get_camp" => args.TryGetValue("uid", out var campUid)
+                ? Obj(("uid", Data.Id(campUid)), ("mine", DemoMine(Data.Id(campUid))))
+                : Obj(("uid", uid), ("records", Obj(("mine_help_friends_list", mineHelped.ToList())))),
             "user.get_umap" => EnterMap(Data.Id(args.Get("uid"))),
             "user.catch_slave" => Hire(Data.Id(args.Get("slave_id"))),
             "user.visit_friend" => Visit(Data.Id(args.Get("fid"))),
+            "camp.help_create_mine" => HelpMine(Data.Id(args.Get("fid"))),
             _ => throw new InvalidOperationException("未知模拟请求")
         };
         return Task.FromResult(new Reply(data, now));
+    }
+    Dictionary<string, object?> DemoMine(string friend)
+    {
+        Friend(friend);
+        if (friend == "d") return Obj();
+        return Obj(("done_time", now.AddMinutes(friend == "c" ? -10 : mineHelped.Contains(friend) ? 30 : 90)),
+            ("help", mineHelped.Contains(friend) ? new List<object?> { uid } : new List<object?>()));
+    }
+    object HelpMine(string friend)
+    {
+        if (friend == uid || friend is not ("a" or "b") || mineHelped.Count >= 2 || mineHelped.Contains(friend))
+            throw new InvalidOperationException("模拟矿山无法加速");
+        mineHelped.Add(friend);
+        return Obj(("mine", DemoMine(friend)));
     }
     object EnterMap(string id)
     {

@@ -67,6 +67,29 @@
           <TextBlock Text="自动领取每日拜访银币" FontWeight="SemiBold" Foreground="{StaticResource Pine}"/>
           <TextBlock Text="跳过自己和已领取的好友，达到游戏每日上限后停止。" TextWrapping="Wrap" Style="{StaticResource Caption}" Margin="0,5,0,0"/>
         </StackPanel>
+        <Grid x:Name="MineSettings">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="150"/>
+            <ColumnDefinition/>
+          </Grid.ColumnDefinitions>
+          <StackPanel Margin="0,0,12,0">
+            <TextBlock Text="加速范围" Style="{StaticResource Caption}" Height="27" Margin="0,0,0,3"/>
+            <ComboBox x:Name="MineMode" VerticalContentAlignment="Center" Padding="10,0,28,0" MinHeight="0" Height="36">
+              <ComboBoxItem Content="白名单优先"/>
+              <ComboBoxItem Content="仅白名单"/>
+            </ComboBox>
+          </StackPanel>
+          <StackPanel Grid.Column="1">
+            <DockPanel Margin="0,0,0,3">
+              <Button x:Name="PickMineFriends" DockPanel.Dock="Right" Content="从好友中添加" Style="{StaticResource Flat}"
+                      Height="27" IsEnabled="False" Click="PickMineFriendsClick"/>
+              <TextBlock Text="好友白名单（按 UID 顺序）" Style="{StaticResource Caption}"/>
+            </DockPanel>
+            <TextBox x:Name="MineFriendUids" AcceptsReturn="True" MinHeight="62" MaxHeight="86" Padding="9,5"
+                     VerticalScrollBarVisibility="Auto" TextWrapping="Wrap" AutomationProperties.Name="好友白名单 UID"
+                     ToolTip="每行一个游戏 UID，也可以用逗号分隔。"/>
+          </StackPanel>
+        </Grid>
       </StackPanel>
     </ScrollViewer>
   </DockPanel>

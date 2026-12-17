@@ -4,7 +4,7 @@ using static SheepAssistant.Core.Data;
 namespace SheepAssistant.Core;
 
 // Value 0 is reserved for importing old profiles.
-public enum TaskKind { Workers = 1, Wolves = 2, VisitRewards = 3 }
+public enum TaskKind { Workers = 1, Wolves = 2, VisitRewards = 3, MineHelp = 4 }
 public enum Strategy { HighLevel = 1, LowLevel = 2, DiscountOnly = 3 }
 public sealed record TaskOptions
 {
@@ -14,6 +14,18 @@ public sealed record TaskOptions
     public long MinPower { get; set; } = 100;
     public int MaxHires { get; set; } = 3;
     public int MaxWolves { get; set; } = 60;
+    public bool MineWhitelistOnly { get; set; }
+    public string MineFriendUids { get; set; } = "";
+
+    public string[] MineWhitelist()
+    {
+        var entries = (MineFriendUids ?? "").Replace(',', ' ').Replace('，', ' ').Replace('、', ' ')
+            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (entries.Any(uid => Id(uid).Length == 0 || uid.Any(char.IsControl)))
+            throw new InvalidDataException("矿山好友白名单包含无效 UID");
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        return entries.Where(seen.Add).ToArray();
+    }
     public void Validate()
     {
         if (!Enum.IsDefined(Strategy) || Budget < 0 || Reserve < 0 || MinPower < 0 || MaxHires < 0 || MaxWolves < 0)
@@ -50,8 +62,11 @@ public sealed record AccountProfile
 public sealed record TaskResult(int Hires, long Silver, int Wolves, int Skipped)
 {
     public int Visits { get; init; }
+    public int MineHelps { get; init; }
     public bool Preview { get; init; }
 }
+public sealed record FriendIdentity(string Uid, string Name);
+
 public static class FriendTasks
 {
     public record Rules(long Full, long Grab, long Base, double Rate);
@@ -112,10 +127,17 @@ public static class FriendTasks
             throw new InvalidDataException("无法读取好友 UID");
         return friends;
     }
+    public static async Task<FriendIdentity[]> ReadRosterAsync(IGameSession session, string verifiedUid, CancellationToken stop)
+    {
+        var reply = await session.CallAsync("user.get_friends", Obj(("uid", verifiedUid)), stop);
+        return ParseFriends(reply.Data, verifiedUid)
+            .Select(friend => new FriendIdentity(friend.Key, SafeName(friend.Value.Get("name")))).ToArray();
+    }
     public static async Task<TaskResult> RunAsync(IGameSession session, string expectedUid, TaskSpec spec, bool execute, Action<string> log, CancellationToken stop)
     {
         spec.Options.Validate(); if (!Enum.IsDefined(spec.Kind) || string.IsNullOrWhiteSpace(expectedUid)) throw new InvalidDataException("任务或账号无效");
         if (spec.Kind == TaskKind.VisitRewards) return await VisitRewards.RunAsync(session,expectedUid,execute,log,stop);
+        if (spec.Kind == TaskKind.MineHelp) return await MineHelp.RunAsync(session, expectedUid, spec.Options, execute, log, stop);
         var opt = spec.Options; int hires = 0, wolves = 0, skipped = 0; long silver = 0;
         async Task<Reply> Call(string method, Dictionary<string, object?>? args = null)
         {

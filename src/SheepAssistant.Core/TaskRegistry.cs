@@ -23,7 +23,8 @@ public sealed class TaskRegistry
     {
         new FriendTaskHandler(TaskKind.Workers),
         new FriendTaskHandler(TaskKind.Wolves),
-        new FriendTaskHandler(TaskKind.VisitRewards)
+        new FriendTaskHandler(TaskKind.VisitRewards),
+        new FriendTaskHandler(TaskKind.MineHelp)
     });
     sealed class FriendTaskHandler(TaskKind kind) : ITaskHandler
     {
@@ -34,12 +35,14 @@ public sealed class TaskRegistry
             TaskKind.Workers => $"抓苦工完成，雇佣 {r.Hires} 人，估价 {r.Silver} 银币，跳过 {r.Skipped} 人",
             TaskKind.Wolves => $"敲狼完成，敲狼 {r.Wolves} 只，跳过 {r.Skipped} 人",
             TaskKind.VisitRewards => r.Preview ? $"访问好友奖励预览，可领取 {r.Visits} 份" : $"访问好友奖励完成，本次确认领取 {r.Visits} 份",
+            TaskKind.MineHelp => r.Preview ? $"好友矿山加速预览，预计可帮助 {r.MineHelps} 位好友" : $"好友矿山加速完成，本次确认帮助 {r.MineHelps} 位好友",
             _ => throw new InvalidDataException("未知好友任务")
         };
         public void Validate(TaskSpec spec)
         {
             if (spec.Kind != Kind) throw new InvalidDataException("任务类型不匹配");
             spec.Options.Validate();
+            if (Kind == TaskKind.MineHelp) spec.Options.MineWhitelist();
         }
         public Task<TaskResult> ExecuteAsync(IGameSession session, string uid, TaskSpec spec, bool execute, Action<string> log, CancellationToken stop)
             => FriendTasks.RunAsync(session, uid, spec, execute, log, stop);

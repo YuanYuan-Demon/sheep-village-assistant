@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -13,6 +14,8 @@ public partial class TaskEditor : UserControl
     string defaultName = "";
     internal bool IsDirty { get; set; }
     public event Action<bool>? Finished;
+    internal event Action<TaskEditor>? MineFriendsRequested;
+    internal bool CanPickMineFriends { set => PickMineFriends.IsEnabled = value; }
 
     public TaskEditor(TaskSpec task)
     {
@@ -30,9 +33,13 @@ public partial class TaskEditor : UserControl
         MinPower.Text = o.MinPower.ToString(CultureInfo.InvariantCulture);
         MaxHires.Text = o.MaxHires.ToString(CultureInfo.InvariantCulture);
         MaxWolves.Text = o.MaxWolves.ToString(CultureInfo.InvariantCulture);
+        MineMode.SelectedIndex = o.MineWhitelistOnly ? 1 : 0;
+        MineFriendUids.Text = o.MineFriendUids ?? "";
+        if (task.Kind == TaskKind.MineHelp) UpdateMineHint();
         AddHandler(TextBox.TextChangedEvent, new TextChangedEventHandler((_, _) => IsDirty = true));
         Kind.SelectionChanged += (_, _) => IsDirty = true;
         Strategy.SelectionChanged += (_, _) => IsDirty = true;
+        MineMode.SelectionChanged += (_, _) => { IsDirty = true; UpdateMineHint(); };
     }
 
     void FitSettings(object sender, SizeChangedEventArgs e)
@@ -42,7 +49,7 @@ public partial class TaskEditor : UserControl
         int gap = compact ? 3 : 11;
         TaskFields.Margin = new Thickness(0, 0, 0, gap);
         SilverFields.Margin = new Thickness(0, gap, 0, 0);
-        foreach (var field in new Control[] { Kind, TaskName, Strategy, MinPower, MaxHires, Budget, Reserve, MaxWolves })
+        foreach (var field in new Control[] { Kind, TaskName, Strategy, MinPower, MaxHires, Budget, Reserve, MaxWolves, MineMode })
             field.Height = compact ? 28 : 36;
     }
 
@@ -54,13 +61,29 @@ public partial class TaskEditor : UserControl
         Workers.Visibility = kind == TaskKind.Workers ? Visibility.Visible : Visibility.Collapsed;
         Wolves.Visibility = kind == TaskKind.Wolves ? Visibility.Visible : Visibility.Collapsed;
         Visits.Visibility = kind == TaskKind.VisitRewards ? Visibility.Visible : Visibility.Collapsed;
+        MineSettings.Visibility = kind == TaskKind.MineHelp ? Visibility.Visible : Visibility.Collapsed;
         Hint.Foreground = (Brush)FindResource("Quiet");
         Hint.Text = kind switch
         {
             TaskKind.Workers => "预算和次数上限仅适用于本任务",
             TaskKind.Wolves => "只处理好友名单中的间谍狼",
-            _ => "预览只估算奖励，不进入好友地图"
+            TaskKind.VisitRewards => "预览只估算奖励，不进入好友地图",
+            _ => ""
         };
+        if (kind == TaskKind.MineHelp) UpdateMineHint();
+    }
+
+    void UpdateMineHint()
+    {
+        Hint.Foreground = (Brush)FindResource("Quiet");
+        Hint.Text = MineMode.SelectedIndex == 1 ? "只检查白名单，留空则跳过" : "先检查白名单，剩余额度再帮助其他好友";
+    }
+
+    void PickMineFriendsClick(object sender, RoutedEventArgs e) => MineFriendsRequested?.Invoke(this);
+    internal void AddMineFriends(IEnumerable<string> uids)
+    {
+        var text = new TaskOptions { MineFriendUids = MineFriendUids.Text + "\n" + string.Join("\n", uids) };
+        MineFriendUids.Text = string.Join(Environment.NewLine, text.MineWhitelist());
     }
 
     public void FocusField(string? key)
@@ -100,6 +123,19 @@ public partial class TaskEditor : UserControl
                 options.MaxHires = (int)Number(MaxHires,"最大雇佣",int.MaxValue);
             }
             else if (kind == TaskKind.Wolves) options.MaxWolves = (int)Number(MaxWolves,"最大敲狼",int.MaxValue);
+            else if (kind == TaskKind.MineHelp)
+            {
+                options.MineWhitelistOnly = MineMode.SelectedIndex == 1;
+                options.MineFriendUids = MineFriendUids.Text;
+                try { options.MineFriendUids = string.Join("\n", options.MineWhitelist()); }
+                catch (InvalidDataException ex)
+                {
+                    Hint.Foreground = Brushes.IndianRed;
+                    Hint.Text = ex.Message;
+                    MineFriendUids.Focus();
+                    return false;
+                }
+            }
             var name = TaskName.Text.Trim();
             result = Original with { Name = name == defaultName ? "" : name, Kind = kind, Options = options };
             return true;
@@ -111,6 +147,7 @@ public partial class TaskEditor : UserControl
     void CancelClick(object sender, RoutedEventArgs e) => Finished?.Invoke(false);
     void EditKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Enter && ReferenceEquals(e.OriginalSource, MineFriendUids) && Keyboard.Modifiers != ModifierKeys.Control) return;
         if (e.Key != Key.Escape && (e.Key != Key.Enter || e.OriginalSource is not TextBox)) return;
         e.Handled = true;
         Finished?.Invoke(e.Key == Key.Enter);
