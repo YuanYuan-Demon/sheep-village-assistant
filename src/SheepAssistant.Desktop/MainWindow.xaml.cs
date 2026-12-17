@@ -23,7 +23,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     ObservableCollection<AccountProfile> profiles => vm.Profiles;
     readonly AccountSessions sessions = new();
     readonly QueueExecutionService execution;
-    ObservableCollection<string> logs => vm.Logs;
+    readonly ListCollectionView logView;
     AccountProfile? selected;
     PasswordLogin? pending;
     readonly DispatcherTimer reconnectExpiry = new() { Interval = TimeSpan.FromMinutes(2) };
@@ -57,7 +57,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(MainViewModel.IsBusy)) { UpdateState(); UpdateIdentity(); } };
         execution = new(sessions);
         TaskTypes.ItemsSource = TaskRegistry.Default.All; TaskTypes.SelectedIndex = 0;
-        Logs.ItemsSource = logs;
+        logView = new ListCollectionView(vm.Logs) { Filter = item => MatchesLog((LogEntry)item) };
+        Logs.ItemsSource = logView;
         SetupOverview();
         try { foreach (var p in store.Load()) profiles.Add(p); }
         catch { configValid = false; Log("配置读取失败；为避免覆盖原配置，保存和执行已禁用。"); }
@@ -65,8 +66,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         Accounts.ItemsSource = profiles; Accounts.SelectedIndex = 0;
         TaskReorder = new LiveReorder(Tasks, node => Ancestor<DataGridRowHeader>(node) == null ? null : Ancestor<DataGridRow>(node),
             CommitTasks, (from, to) => MoveTask((TaskSpec)Tasks.Items[from], to));
-        AccountReorder = new LiveReorder(Accounts, node => Ancestor<CheckBox>(node) == null ? Ancestor<ListBoxItem>(node) : null,
-            CommitTasks, (from, to) => { profiles.Move(from, to); TrySave(); });
+        AccountReorder = new LiveReorder(Accounts, node => !busy && Ancestor<CheckBox>(node) == null ? Ancestor<ListBoxItem>(node) : null,
+            () => !busy && CommitTasks(), (from, to) => { profiles.Move(from, to); TrySave(); });
         try { schedule = store.LoadSchedule(); } catch { Log("定时配置读取失败，定时运行已禁用。"); }
         timer.Tick += ScheduleTick; timer.Start();
         reconnectExpiry.Tick += (_, _) =>
@@ -93,13 +94,22 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         button.ContextMenu.Placement = PlacementMode.Bottom;
         button.ContextMenu.IsOpen = true;
     }
-    void Log(string line)
+    bool MatchesLog(LogEntry entry) => AllAccountLogs.IsChecked == true || entry.AccountId == null || selected?.Id == entry.AccountId;
+    void LogScopeChanged(object sender, RoutedEventArgs e) => RefreshLogScope();
+    void RefreshLogScope()
     {
-        if (!Dispatcher.CheckAccess()) { Dispatcher.Invoke(() => Log(line)); return; }
-        var entry = DateTime.Now.ToString("HH:mm:ss") + "  " + line;
-        logs.Add(entry); if (runLines is { Count: < 10000 }) runLines.Add(entry);
-        if (logs.Count > 2500) logs.RemoveAt(0);
-        Logs.ScrollIntoView(logs[^1]);
+        logView.Refresh();
+        if (Logs.Items.Count > 0) Logs.ScrollIntoView(Logs.Items[Logs.Items.Count-1]);
+    }
+    void Log(string line) => AppendLog(null,line);
+    void LogAccount(AccountProfile p, string line) => AppendLog(p.Id,$"[{p.Name}] {line}");
+    void AppendLog(Guid? owner, string line)
+    {
+        if (!Dispatcher.CheckAccess()) { Dispatcher.Invoke(() => AppendLog(owner,line)); return; }
+        var entry = new LogEntry(owner,DateTime.Now.ToString("HH:mm:ss") + "  " + line);
+        vm.Logs.Add(entry); if (runLines is { Count: < 10000 }) runLines.Add(entry.Text);
+        if (vm.Logs.Count > 2500) vm.Logs.RemoveAt(0);
+        if (MatchesLog(entry)) Logs.ScrollIntoView(entry);
     }
     void LogsRightClick(object sender, MouseButtonEventArgs e)
     {
@@ -115,15 +125,15 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         e.Handled = true;
     }
     void SelectAllLogs(object sender, RoutedEventArgs e) => Logs.SelectAll();
-    void CopyAllLogs(object sender, RoutedEventArgs e) => CopyLogs(logs);
+    void CopyAllLogs(object sender, RoutedEventArgs e) => CopyLogs(Logs.Items.Cast<LogEntry>());
     void CopySelectedLogs(object sender, RoutedEventArgs e)
     {
-        var selectedLines = Logs.SelectedItems.Cast<string>().ToHashSet(ReferenceEqualityComparer.Instance);
-        CopyLogs(logs.Where(selectedLines.Contains));
+        var selectedLines = Logs.SelectedItems.Cast<LogEntry>().ToHashSet();
+        CopyLogs(Logs.Items.Cast<LogEntry>().Where(selectedLines.Contains));
     }
-    void CopyLogs(IEnumerable<string> lines)
+    void CopyLogs(IEnumerable<LogEntry> lines)
     {
-        var text = string.Join(Environment.NewLine, lines);
+        var text = string.Join(Environment.NewLine, lines.Select(entry => entry.Text));
         if (text.Length == 0) return;
         try { Clipboard.SetText(text); }
         catch (System.Runtime.InteropServices.ExternalException) { Log("剪贴板正忙，请稍后再复制。"); }
@@ -138,17 +148,18 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         e is InvalidDataException or InvalidOperationException or ReadFailure ? e.Message : "操作未完成，请检查网络或本机配置。");
     void UpdateState()
     {
-        AccountPanel.IsEnabled = !busy; Editor.IsEnabled = !busy && selected != null;
+        AccountPanel.IsEnabled = vm.CanBrowse; Editor.IsEnabled = !busy && selected != null;
         SaveButton.IsEnabled = !busy && configValid;
         ScheduleButton.IsEnabled = !busy && configValid;
         ScheduleButton.Content = schedule.Enabled ? "定时 " + schedule.At.ToString("HH:mm") : "定时设置";
         StateDot.Fill = !configValid ? Brushes.IndianRed : busy ? Brushes.DarkOrange : (Brush)FindResource("Pine");
-        Status.Text = busy ? "正在运行，停止后可修改配置" : configValid ? "就绪    ·    点击任务展开编辑，拖动行头调整顺序" : "配置异常，请修复 profiles.json 后重启";
+        Status.Text = vm.RunningQueue ? "运行中  ·  可切换账号查看进度" : busy ? "正在处理，请稍候" : configValid ? "就绪    ·    点击任务展开编辑，拖动行头调整顺序" : "配置异常，请修复 profiles.json 后重启";
+        StopButton.Content = vm.RunningQueue ? "全部停止" : "停止";
     }
-    async Task Busy(Func<CancellationToken, Task> action)
+    async Task Busy(Func<CancellationToken, Task> action, bool queue = false)
     {
         if (busy) return;
-        try { await vm.RunExclusiveAsync(action); }
+        try { await vm.RunExclusiveAsync(action,queue); }
         catch (Exception e) { Error(e); }
         finally { UpdateState(); UpdateIdentity(); }
     }
@@ -174,13 +185,16 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     }
     void SelectAccount(object sender, SelectionChangedEventArgs e)
     {
-        if (busy || ReferenceEquals(Accounts.SelectedItem,selected)) return;
-        if (!CommitTasks()) { Log("请先修正任务参数"); Accounts.SelectedItem = selected; return; }
+        if (!vm.CanBrowse || ReferenceEquals(Accounts.SelectedItem,selected)) return;
+        if (!busy && !CommitTasks()) { Log("请先修正任务参数"); Accounts.SelectedItem = selected; return; }
         selected = Accounts.SelectedItem as AccountProfile;
+        vm.SelectAccount(selected?.Id);
+        RefreshLogScope();
         ProfileName.Text = selected?.Name ?? "";
         alternateInput = selected?.AlternateLogin ?? "";
         ShowLoginMethod(selected?.Method ?? LoginMethod.Username, selected?.Username ?? "");
         Tasks.ItemsSource = selected?.Tasks;
+        if (vm.RunningQueue && selected != null && vm.AccountProgress.TryGetValue(selected.Id,out var state)) HighlightTask(state);
         UpdateIdentity(); UpdateState();
     }
     void ShowLoginMethod(LoginMethod method, string user, bool restore = true)
@@ -235,10 +249,16 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         selected.Name = name; selected.Method = loginMethod; selected.Username = user; Accounts.Items.Refresh(); return true;
     }
     void ApplyProfile(object s, RoutedEventArgs e) { if (Apply()) TrySave(); }
-    bool TrySave()
+    bool TrySave(bool forRun = false)
     {
         if (!configValid || !CommitTasks()) { Log("配置或任务参数无效，未保存"); return false; }
-        try { foreach (var p in profiles) foreach (var t in p.Tasks) t.Options.Validate(); store.Save(profiles); return true; }
+        try
+        {
+            // The runner validates each account separately before it can issue requests.
+            if (!forRun) foreach (var p in profiles) foreach (var t in p.Tasks) t.Options.Validate();
+            store.Save(profiles);
+            return true;
+        }
         catch (Exception e) { Error(e); return false; }
     }
     void SaveClick(object s, RoutedEventArgs e) { if (Apply() && TrySave()) Log("配置已保存"); }
@@ -349,7 +369,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         alternateInput = p.AlternateLogin;
         if (login == null) ShowLoginMethod(p.Method, p.Username, restore:false);
         else Username.IsReadOnly = true;
-        Log("登录成功 · " + name + " · UID " + uid); return true;
+        LogAccount(p,"登录成功 · " + name + " · UID " + uid); return true;
     }
     async void BrowserLoginClick(object s, RoutedEventArgs e)
     {
@@ -462,15 +482,15 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         foreach (var p in profiles.Where(store.HasSession))
         {
             ct.ThrowIfCancellationRequested();
-            Log(p.Name + " 正在恢复登录状态…");
+            LogAccount(p,"正在恢复登录状态…");
             try
             {
-                if (!await ResumeSavedAsync(p, ct)) Log(p.Name + " 的登录状态已失效，请手动登录。");
+                if (!await ResumeSavedAsync(p, ct)) LogAccount(p,"登录状态已失效，请手动登录。");
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-            catch (SessionIdentityMismatch) { Log(p.Name + " 的角色 UID 不符，已阻止恢复。"); }
-            catch (ReadFailure) { Log(p.Name + " 暂时无法连接，可稍后恢复已保存账号。"); }
-            catch { Log(p.Name + " 的登录状态未通过验证，请重新登录。"); }
+            catch (SessionIdentityMismatch) { LogAccount(p,"角色 UID 不符，已阻止恢复。"); }
+            catch (ReadFailure) { LogAccount(p,"暂时无法连接，可稍后恢复已保存账号。"); }
+            catch { LogAccount(p,"登录状态未通过验证，请重新登录。"); }
         }
     }
     static async Task<IGameSession> ResumeForumAsync(CookieContainer jar, CancellationToken ct)
@@ -497,9 +517,9 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             sessions.Attach(p, session, uid); session = null;
             loggedOut.Remove(p.Id);
             UpdateIdentity();
-            Log(p.Name + " 已恢复登录，角色核对通过。");
+            LogAccount(p,"已恢复登录，角色核对通过。");
             try { store.SaveSession(p, jar, until); }
-            catch { Log("登录状态已恢复，但未能更新本机副本。"); }
+            catch { LogAccount(p,"登录状态已恢复，但未能更新本机副本。"); }
             return true;
         }
         catch (Exception e) when (e is InvalidDataException or GameLoginPending) { return false; }
@@ -516,7 +536,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             {
                 try { await sessions.SwitchAsync(p, ct); continue; }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                catch (SessionVerificationFailure) { Log(p.Name + " 会话未通过验证，尝试重新登录"); }
+                catch (SessionVerificationFailure) { LogAccount(p,"会话未通过验证，尝试重新登录"); }
             }
             if (p.ExpectedUid.Length == 0) throw new InvalidOperationException(p.Name + " 尚未绑定 UID，请手动登录");
             if (await ResumeSavedAsync(p, ct)) continue;
@@ -532,9 +552,9 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 session = await form.LoginAsync(p.Username, password, "", ct, p.Method, remember:true);
                 var (uid, _) = await sessions.IdentifyAsync(session, ct);
                 if (uid != p.ExpectedUid) throw new InvalidOperationException(p.Name + " UID 不符，停止恢复");
-                sessions.Attach(p, session, uid); loggedOut.Remove(p.Id); session = null; Log(p.Name + " 会话已恢复");
+                sessions.Attach(p, session, uid); loggedOut.Remove(p.Id); session = null; LogAccount(p,"会话已恢复");
                 try { store.SaveSession(p, cookies); }
-                catch { Log("登录成功，但登录状态未能保存。"); }
+                catch { LogAccount(p,"登录成功，但登录状态未能保存。"); }
             }
             finally { session?.Dispose(); }
         }
@@ -592,7 +612,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         timeField.Children.Add(new TextBlock { Text = "本机时间（HH:mm）", Style = (Style)FindResource("Caption"), Margin = new Thickness(0, 0, 0, 6) });
         timeField.Children.Add(at);
         var (dialog, save) = SettingsDialog("每日定时执行",
-            "请保持助手运行。到点后 5 分钟内空闲时执行一次，使用已保存的勾选账号和任务。执行可能消耗游戏资源，过期不补跑，失败不重试。",
+            "请保持助手运行。到点后 5 分钟内空闲时，已保存的勾选账号并行执行各自的任务。单个账号失败不影响其他账号。执行可能消耗游戏资源，过期不补跑，失败不重试。",
             enabled, timeField, restore);
         save.Click += (_, _) =>
         {
@@ -623,11 +643,24 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     }
     async Task Run(bool execute, bool demo)
     {
-        if (busy || !configValid || !Apply() || !TrySave()) return;
-        if (execute && !demo && Confirm("将按勾选顺序执行全部已登录账号的任务。此操作会消耗游戏资源，确认继续？", "确认联网执行", MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        if (busy || !configValid || !Apply() || !TrySave(forRun:true)) return;
+        if (execute && !demo && Confirm("勾选的账号将并行执行，各账号按自己的任务顺序运行。个别账号失败时其他账号会继续，可能消耗游戏资源。确认继续？", "确认联网执行", MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
         await RunPlan(execute, demo, profiles, false);
     }
-    async Task RunPlan(bool execute, bool demo, IEnumerable<AccountProfile> source, bool scheduled)
+    void HighlightTask(QueueProgress state)
+    {
+        if (state.AccountId != selected?.Id) return;
+        var task = selected.Tasks.FirstOrDefault(t => t.Id == state.TaskId);
+        Tasks.SelectedItem = task;
+        if (task != null) Tasks.ScrollIntoView(task);
+    }
+    void ReportAccount(QueueProgress state)
+    {
+        vm.Report(state);
+        HighlightTask(state);
+        if (state.Phase == QueuePhase.Failed) UpdateIdentity();
+    }
+    internal async Task RunPlan(bool execute, bool demo, IEnumerable<AccountProfile> source, bool scheduled)
     {
         var snapshot = source.Select(p => p with { Tasks = p.Tasks.Select(t => t with { Options = t.Options with { } }).ToList() }).ToArray();
         var started = DateTimeOffset.Now; var mode = demo ? "离线模拟" : scheduled ? "每日定时" : execute ? "联网执行" : "联网预览";
@@ -636,19 +669,24 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             runLines = []; var outcome = "失败";
             try
             {
-            if (scheduled && schedule.RestoreSavedAccounts) await RestoreAccountsAsync(snapshot, ct, true);
-            await execution.RunAsync(snapshot, execute, demo, Log, vm.Report, ct);
-            ct.ThrowIfCancellationRequested(); Log("队列完成"); outcome = "成功";
+                Log(mode + (demo ? "（不连接服务器，状态每轮重置）" : execute ? "" : "（不发送写请求）"));
+                await execution.RunAsync(snapshot,execute,demo,LogAccount,ReportAccount,ct,
+                    scheduled && schedule.RestoreSavedAccounts ? (p,token) => RestoreAccountsAsync([p],token,true) : null);
+                ct.ThrowIfCancellationRequested(); Log("队列完成"); outcome = "成功";
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { outcome = "停止"; Error(new OperationCanceledException(ct)); }
-            catch (Exception ex) { Error(ex); }
+            catch (Exception ex)
+            {
+                if (vm.AccountProgress.Values.Any(p => p.Phase == QueuePhase.TaskCompleted && p.Completed == p.Total)) outcome = "部分失败";
+                Error(ex);
+            }
             finally
             {
                 vm.Finish(outcome); var lines = runLines?.ToArray() ?? []; runLines = null;
                 try { store.SaveHistory(new RunHistory(Guid.NewGuid(), started, DateTimeOffset.Now, mode, outcome, snapshot.Where(p => p.Enabled && p.Tasks.Any(t => t.Enabled)).Select(p => p.Name).ToArray(), lines)); }
                 catch { Log("运行历史写入失败，请检查本机存储"); }
             }
-        });
+        },queue:true);
     }
     void ShowFromTray() { Show(); if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); }
     void ExitFromTray() { if (modalDepth != 0 || Application.Current.Windows.OfType<Window>().Any(w => w != this && w.IsVisible)) return; exitRequested = true; Close(); }

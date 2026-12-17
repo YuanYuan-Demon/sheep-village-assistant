@@ -224,12 +224,94 @@ static class Program
                 "read-only Completed progress binding must be one-way");
             Check(BindingOperations.GetBinding(progress!, RangeBase.MaximumProperty)?.Mode == BindingMode.OneWay,
                 "read-only Total progress binding must be one-way");
+            CheckRunningAccounts(main,bound,((MainViewModel)main.DataContext).Profiles.Single(p => p.Id == wrong.Id));
             typeof(MainWindow).GetField("exitRequested", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(main, true);
             main.Close();
             app.Shutdown();
             Console.WriteLine("All Windows desktop storage and dialog checks passed.");
         }
         finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+    }
+    sealed class PausedSession(string uid) : IGameSession
+    {
+        readonly DemoSession game = new(uid);
+        public readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async Task<Reply> CallAsync(string method, Dictionary<string,object?>? args, CancellationToken stop)
+        {
+            if (method == "user.get_friends")
+            {
+                Entered.TrySetResult();
+                await Release.Task.WaitAsync(stop);
+            }
+            return await game.CallAsync(method,args,stop);
+        }
+        public void Dispose() => game.Dispose();
+    }
+    static void CheckRunningAccounts(MainWindow main,AccountProfile first,AccountProfile second)
+    {
+        var sessions = (AccountSessions)typeof(MainWindow).GetField("sessions",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(main)!;
+        var one = new PausedSession(first.ExpectedUid);
+        var two = new PausedSession(second.ExpectedUid);
+        sessions.Attach(first,one,first.ExpectedUid);
+        sessions.Attach(second,two,second.ExpectedUid);
+        var model = (MainViewModel)main.DataContext;
+        var accounts = (ListBox)main.FindName("Accounts");
+        var tasks = (DataGrid)main.FindName("Tasks");
+        var logs = (ListBox)main.FindName("Logs");
+        var all = (CheckBox)main.FindName("AllAccountLogs");
+        bool Visible(AccountProfile p) => logs.Items.Cast<LogEntry>().Any(x => x.AccountId == p.Id && x.Text.Contains($"[{p.Name}] 开始任务"));
+        var frame = new DispatcherFrame();
+        var check = main.Dispatcher.InvokeAsync(async () =>
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            accounts.SelectedItem = first;
+            var run = main.RunPlan(true,false,[first,second],false);
+            try
+            {
+                await Task.WhenAll(one.Entered.Task,two.Entered.Task).WaitAsync(timeout.Token);
+                Check(model.RunningQueue && accounts.IsEnabled && !((FrameworkElement)main.FindName("Editor")).IsEnabled &&
+                    !main.AccountReorder.Begin(0,15),"only browse while running");
+                Check(model.Total == 1 && Visible(first) && !Visible(second),"first account scope");
+                accounts.SelectedItem = second;
+                Check(model.Total == 2 && model.Completed == 0 && model.Current.Contains(second.Name),"switch live progress " + model.Current);
+                Check(ReferenceEquals(tasks.SelectedItem,second.Tasks[0]),"switch live task");
+                Check(Visible(second) && !Visible(first),"switch live logs");
+                all.IsChecked = true;
+                all.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,all));
+                Check(Visible(first) && Visible(second),"combined account logs");
+                all.IsChecked = false;
+                all.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,all));
+                accounts.SelectedItem = first;
+                two.Release.SetResult();
+                while (model.AccountProgress[second.Id].Completed != 2) await Task.Delay(10,timeout.Token);
+                Check(!run.IsCompleted && model.Completed == 0 && model.Total == 1 && !Visible(second),"other account can finish independently");
+                accounts.SelectedItem = second;
+                Check(model.Completed == 2 && model.Current.Contains("已完成") && Visible(second),"inspect finished account while running");
+            }
+            finally
+            {
+                one.Release.TrySetResult();
+                two.Release.TrySetResult();
+                await run.WaitAsync(timeout.Token);
+            }
+            Check(!model.IsBusy && model.Completed == 2 && model.Total == 2,"retain selected account progress");
+            var left = new PausedSession(first.ExpectedUid);
+            var right = new PausedSession(second.ExpectedUid);
+            sessions.Attach(first,left,first.ExpectedUid);
+            sessions.Attach(second,right,second.ExpectedUid);
+            var preview = main.RunPlan(false,false,[first,second],false);
+            await Task.WhenAll(left.Entered.Task,right.Entered.Task).WaitAsync(timeout.Token);
+            Check(model.StopCommand.CanExecute(null) && Equals(((Button)main.FindName("StopButton")).Content,"全部停止"),
+                "global stop is available while both accounts are running");
+            model.StopCommand.Execute(null);
+            await preview.WaitAsync(timeout.Token);
+            Check(!model.IsBusy && model.AccountProgress.Count == 2 &&
+                model.AccountProgress.Values.All(p => p.Phase == QueuePhase.Stopped),"stop cancels both accounts");
+        }).Task.Unwrap();
+        _ = check.ContinueWith(_ => main.Dispatcher.BeginInvoke(new Action(() => frame.Continue = false)),TaskScheduler.Default);
+        Dispatcher.PushFrame(frame);
+        check.GetAwaiter().GetResult();
     }
     static async Task CheckBrowserConnection()
     {

@@ -10,6 +10,8 @@ public sealed class AccountStateConverter : IMultiValueConverter
     public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
     {
         if (values[0] is not AccountProfile p) return "";
+        if (values.Length > 2 && values[2] is IReadOnlyDictionary<Guid,QueueProgress> states && states.TryGetValue(p.Id,out var state))
+            return $"{MainViewModel.Describe(state)}  {state.Completed}/{state.Total}";
         if (values[1] is IReadOnlySet<Guid> ready && ready.Contains(p.Id)) return "已登录";
         return p.ExpectedUid.Length == 0 ? "待绑定" : "未登录";
     }

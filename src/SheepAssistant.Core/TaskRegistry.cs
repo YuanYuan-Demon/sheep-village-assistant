@@ -43,5 +43,5 @@ public sealed class TaskRegistry
             => FriendTasks.RunAsync(session, uid, spec, execute, log, stop);
     }
 }
-public enum QueuePhase { Verifying, SwitchingAccount, RunningTask, TaskCompleted }
+public enum QueuePhase { Verifying, RunningTask, TaskCompleted, Failed, Stopped }
 public sealed record QueueProgress(QueuePhase Phase, Guid AccountId, string AccountName, Guid? TaskId, string TaskName, int Completed, int Total);

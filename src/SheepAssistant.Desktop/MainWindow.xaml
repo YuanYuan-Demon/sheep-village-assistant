@@ -40,7 +40,7 @@
         <DockPanel x:Name="AccountPanel" Margin="13,0">
           <DockPanel DockPanel.Dock="Top" Margin="7,0,3,12">
             <Button DockPanel.Dock="Right" Style="{StaticResource Subtle}" Width="29" Height="29" Padding="0" Tag="&#xE710;"
-                    ToolTip="新增账号" AutomationProperties.Name="新增账号" Click="AddAccount"/>
+                    ToolTip="新增账号" AutomationProperties.Name="新增账号" Click="AddAccount" IsEnabled="{Binding CanEdit}"/>
             <StackPanel Orientation="Horizontal">
               <TextBlock Text="账号列表" FontSize="14" Style="{StaticResource Heading}"/>
               <TextBlock Style="{StaticResource Caption}" Text="{Binding Profiles.Count}" Margin="8,0"/>
@@ -48,7 +48,7 @@
           </DockPanel>
           <StackPanel DockPanel.Dock="Bottom" Margin="0,7,0,0">
             <Border Background="{StaticResource Line}" Height="1" Margin="6,0,6,6"/>
-            <UniformGrid Columns="3">
+            <UniformGrid Columns="3" IsEnabled="{Binding CanEdit}">
               <Button Style="{StaticResource Flat}" Tag="&#xE74A;" Content="上移" Click="AccountUp" Padding="0"/>
               <Button Style="{StaticResource Flat}" Tag="&#xE74B;" Content="下移" Click="AccountDown" Padding="0"/>
               <Button Style="{StaticResource Flat}" Tag="&#xE74D;" Content="删除" Click="RemoveAccount" Padding="0" Foreground="#A4544C"/>
@@ -61,13 +61,15 @@
               <DataTemplate>
                 <Grid>
                   <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                  <CheckBox Style="{StaticResource Tick}" IsChecked="{Binding Enabled,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}" ToolTip="勾选后参与队列执行"/>
+                  <CheckBox Style="{StaticResource Tick}" IsChecked="{Binding Enabled,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}" ToolTip="勾选后参与队列执行"
+                            IsEnabled="{Binding DataContext.CanEdit,RelativeSource={RelativeSource AncestorType=ListBox}}"/>
                   <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="11,0,3,0">
                     <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Foreground="{StaticResource Ink}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
-                    <TextBlock Margin="0,2,0,0" FontSize="11.5">
+                    <TextBlock Margin="0,2,0,0" FontSize="11.5" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}">
                       <TextBlock.Text>
                         <MultiBinding Converter="{StaticResource AccountState}">
                           <Binding/><Binding Path="DataContext.ReadyAccounts" RelativeSource="{RelativeSource AncestorType=ListBox}"/>
+                          <Binding Path="DataContext.AccountProgress" RelativeSource="{RelativeSource AncestorType=ListBox}"/>
                         </MultiBinding>
                       </TextBlock.Text>
                       <TextBlock.Style>
@@ -119,7 +121,7 @@
               </Style>
             </Button.Style>
           </Button>
-          <Button x:Name="StopButton" Tag="&#xE71A;" Content="停止" Command="{Binding StopCommand}" Width="112" Height="36"
+          <Button x:Name="StopButton" Tag="&#xE71A;" Content="全部停止" Command="{Binding StopCommand}" Width="112" Height="36"
                   Visibility="{Binding IsBusy,Converter={StaticResource BoolVisibility}}" Background="#B84539" BorderBrush="#B84539" Style="{StaticResource Primary}"/>
         </StackPanel>
         <TextBlock Text="任务工作台" FontSize="23" Style="{StaticResource Heading}" TextTrimming="CharacterEllipsis"/>
@@ -321,6 +323,9 @@
             <StackPanel Orientation="Horizontal">
               <TextBlock Text="&#xE9D5;" Style="{StaticResource HeadingIcon}"/>
               <TextBlock Text="运行日志" Style="{StaticResource Heading}"/>
+              <CheckBox x:Name="AllAccountLogs" Style="{StaticResource Tick}" Margin="20,0,0,0" Click="LogScopeChanged">
+                <TextBlock Text="全部账号" Style="{StaticResource Caption}" Margin="6,0,0,0"/>
+              </CheckBox>
             </StackPanel>
           </DockPanel>
           <Grid>
@@ -330,9 +335,9 @@
                 <DataTemplate>
                   <Grid Margin="0,4">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="73"/><ColumnDefinition Width="20"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                    <TextBlock Text="{Binding Converter={StaticResource LogPart},ConverterParameter=Time}" Foreground="#70867C" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0"/>
-                    <Ellipse Grid.Column="1" Width="6" Height="6" VerticalAlignment="Top" Margin="0,6,9,0" Fill="{Binding Converter={StaticResource LogPart},ConverterParameter=Color}"/>
-                    <TextBlock Grid.Column="2" Text="{Binding Converter={StaticResource LogPart}}" TextWrapping="Wrap" Foreground="#324F43"/>
+                    <TextBlock Text="{Binding Text,Converter={StaticResource LogPart},ConverterParameter=Time}" Foreground="#70867C" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0"/>
+                    <Ellipse Grid.Column="1" Width="6" Height="6" VerticalAlignment="Top" Margin="0,6,9,0" Fill="{Binding Text,Converter={StaticResource LogPart},ConverterParameter=Color}"/>
+                    <TextBlock Grid.Column="2" Text="{Binding Text,Converter={StaticResource LogPart}}" TextWrapping="Wrap" Foreground="#324F43"/>
                   </Grid>
                 </DataTemplate>
               </ListBox.ItemTemplate>

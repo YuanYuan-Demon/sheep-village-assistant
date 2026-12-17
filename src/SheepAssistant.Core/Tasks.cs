@@ -231,7 +231,8 @@ public sealed class SessionVerificationFailure(string message) : InvalidOperatio
 public sealed class SessionIdentityMismatch(string message) : InvalidOperationException(message);
 public sealed class AccountSessions : IDisposable
 {
-    readonly Dictionary<Guid, (IGameSession Session, string Uid)> sessions = [];
+    readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, (IGameSession Session, string Uid)> sessions = new();
+    readonly object attachLock = new();
     public bool IsReady(Guid id, string uid) => sessions.TryGetValue(id, out var s) && s.Uid == uid && uid.Length > 0;
     public async Task<(string Uid, string Name)> IdentifyAsync(IGameSession session, CancellationToken stop)
     {
@@ -243,8 +244,11 @@ public sealed class AccountSessions : IDisposable
     public void Attach(AccountProfile profile, IGameSession session, string verifiedUid)
     {
         if (verifiedUid.Length == 0 || profile.ExpectedUid != verifiedUid) throw new InvalidDataException("账号 UID 不符");
-        if (sessions.Values.Any(x => ReferenceEquals(x.Session, session))) throw new InvalidOperationException("不能共享账号会话");
-        Detach(profile.Id); sessions.Add(profile.Id, (session, verifiedUid));
+        lock (attachLock)
+        {
+            if (sessions.Values.Any(x => ReferenceEquals(x.Session, session))) throw new InvalidOperationException("不能共享账号会话");
+            Detach(profile.Id); sessions[profile.Id] = (session, verifiedUid);
+        }
     }
     public async Task<IGameSession> SwitchAsync(AccountProfile profile, CancellationToken stop)
     {
@@ -260,51 +264,79 @@ public sealed class AccountSessions : IDisposable
         }
         return s.Session;
     }
-    public void Detach(Guid id) { if (sessions.Remove(id, out var s)) s.Session.Dispose(); }
+    public void Detach(Guid id) { if (sessions.TryRemove(id, out var s)) s.Session.Dispose(); }
     public void Dispose() { foreach (var s in sessions.Values) s.Session.Dispose(); sessions.Clear(); }
 }
 public sealed class QueueRunner(AccountSessions sessions, TaskRegistry? registry = null)
 {
     readonly TaskRegistry handlers = registry ?? TaskRegistry.Default;
     readonly SemaphoreSlim gate = new(1, 1);
-    public async Task RunAsync(IEnumerable<AccountProfile> profiles, bool execute, Action<string> log, CancellationToken stop, Action<QueueProgress>? progress = null)
+    public Task RunAsync(IEnumerable<AccountProfile> profiles, bool execute, Action<string> log, CancellationToken stop, Action<QueueProgress>? progress = null)
+        => RunAsync(profiles, execute, (p, line) => log($"[{p.Name}] {line}"), stop, progress);
+
+    public async Task RunAsync(IEnumerable<AccountProfile> profiles, bool execute, Action<AccountProfile,string> log,
+        CancellationToken stop, Action<QueueProgress>? progress = null, Func<AccountProfile,CancellationToken,Task>? prepare = null)
     {
         if (!await gate.WaitAsync(0, stop)) throw new InvalidOperationException("已有任务队列运行");
         try
         {
             var plan = profiles.Where(p => p.Enabled).Select(p => p with { Tasks = p.Tasks.Where(t => t.Enabled).Select(t => t with { Options = t.Options with { } }).ToList() }).Where(p => p.Tasks.Count > 0).ToArray();
             if (plan.Length == 0) throw new InvalidOperationException("没有勾选的任务");
-            if (plan.Select(p => p.Id).Distinct().Count() != plan.Length || plan.Select(p => p.ExpectedUid).Distinct().Count() != plan.Length)
-                throw new InvalidDataException("账号或 UID 重复");
-            foreach (var p in plan)
+            if (plan.Select(p => p.Id).Distinct().Count() != plan.Length) throw new InvalidDataException("账号配置 ID 重复");
+            var duplicates = plan.Where(p => p.ExpectedUid.Length > 0).GroupBy(p => p.ExpectedUid)
+                .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
+            var notifications = new object();
+            async Task<bool> RunAccount(AccountProfile p)
             {
-                if (!sessions.IsReady(p.Id, p.ExpectedUid)) throw new InvalidOperationException("请先登录：" + p.Name);
-                foreach (var t in p.Tasks) handlers.Resolve(t.Kind).Validate(t);
-            }
-            // Verify all sessions before any account can send a mutation.
-            int total = plan.Sum(p => p.Tasks.Count), done = 0;
-            foreach (var p in plan)
-            {
-                progress?.Invoke(new(QueuePhase.Verifying, p.Id, p.Name, null, "", done, total));
-                await sessions.SwitchAsync(p, stop);
-            }
-            foreach (var p in plan)
-            {
-                stop.ThrowIfCancellationRequested(); log("切换账号：" + p.Name);
-                progress?.Invoke(new(QueuePhase.SwitchingAccount, p.Id, p.Name, null, "", done, total));
-                var session = await sessions.SwitchAsync(p, stop);
-                foreach (var t in p.Tasks)
+                int done = 0;
+                void Write(string line) { lock (notifications) log(p,line); }
+                void Report(QueuePhase phase, Guid? id = null, string name = "")
                 {
-                    stop.ThrowIfCancellationRequested(); var handler = handlers.Resolve(t.Kind); log("开始任务：" + handler.Title);
-                    progress?.Invoke(new(QueuePhase.RunningTask, p.Id, p.Name, t.Id, handler.Title, done, total));
-                    TaskResult r;
-                    try { r = await handler.ExecuteAsync(session, p.ExpectedUid, t, execute, log, stop); }
-                    catch (OperationCanceledException) when (stop.IsCancellationRequested) { throw; }
-                    catch { sessions.Detach(p.Id); throw; }
-                    log(handler.Summarize(r));
-                    progress?.Invoke(new(QueuePhase.TaskCompleted, p.Id, p.Name, t.Id, handler.Title, ++done, total));
+                    lock (notifications) progress?.Invoke(new(phase, p.Id, p.Name, id, name, done, p.Tasks.Count));
+                }
+                try
+                {
+                    Report(QueuePhase.Verifying);
+                    await Task.Yield();
+                    stop.ThrowIfCancellationRequested();
+                    if (duplicates.Contains(p.ExpectedUid)) throw new InvalidDataException("角色 UID 重复，未执行");
+                    foreach (var task in p.Tasks) handlers.Resolve(task.Kind).Validate(task);
+                    if (prepare != null) await prepare(p,stop);
+                    stop.ThrowIfCancellationRequested();
+                    var session = await sessions.SwitchAsync(p,stop);
+                    foreach (var t in p.Tasks)
+                    {
+                        stop.ThrowIfCancellationRequested();
+                        var handler = handlers.Resolve(t.Kind);
+                        Write("开始任务：" + handler.Title);
+                        Report(QueuePhase.RunningTask,t.Id,handler.Title);
+                        TaskResult result;
+                        try { result = await handler.ExecuteAsync(session,p.ExpectedUid,t,execute,Write,stop); }
+                        catch (OperationCanceledException) when (stop.IsCancellationRequested) { throw; }
+                        catch { sessions.Detach(p.Id); throw; }
+                        Write(handler.Summarize(result));
+                        done++;
+                        Report(QueuePhase.TaskCompleted,t.Id,handler.Title);
+                    }
+                    return true;
+                }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested)
+                {
+                    Report(QueuePhase.Stopped);
+                    Write("已停止，请核对在途请求的游戏状态。");
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    var reason = ex is InvalidDataException or InvalidOperationException or ReadFailure ? ex.Message : "请检查网络或账号配置";
+                    Write("执行失败：" + reason);
+                    Report(QueuePhase.Failed);
+                    return false;
                 }
             }
+            var results = await Task.WhenAll(plan.Select(RunAccount));
+            var failed = results.Count(ok => !ok);
+            if (failed > 0) throw new InvalidOperationException($"本轮 {plan.Length} 个账号，成功 {plan.Length-failed} 个，失败 {failed} 个。");
         }
         finally { gate.Release(); }
     }

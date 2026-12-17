@@ -5,6 +5,12 @@ using System.Windows.Input;
 using SheepAssistant.Core;
 namespace SheepAssistant.Desktop;
 
+public sealed class LogEntry(Guid? accountId, string text)
+{
+    public Guid? AccountId { get; } = accountId;
+    public string Text { get; } = text;
+}
+
 // UI-independent execution state; the view supplies confirmation and credential dialogs.
 public sealed class MainViewModel : INotifyPropertyChanged
 {
@@ -15,7 +21,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
         ReadyAccounts = Profiles.Where(p => sessions.IsReady(p.Id, p.ExpectedUid)).Select(p => p.Id).ToHashSet();
         Changed(nameof(ReadyAccounts));
     }
-    public ObservableCollection<string> Logs { get; } = [];
+    public ObservableCollection<LogEntry> Logs { get; } = [];
+    readonly Dictionary<Guid,QueueProgress> progress = [];
+    Guid? selected;
+    public IReadOnlyDictionary<Guid,QueueProgress> AccountProgress => progress;
+    public bool RunningQueue { get; private set; }
+    public bool CanBrowse => !IsBusy || RunningQueue;
     public event PropertyChangedEventHandler? PropertyChanged;
     bool busy, valid = true;
     string status = "就绪", current = "等待执行";
@@ -42,16 +53,19 @@ public sealed class MainViewModel : INotifyPropertyChanged
     }
     void Changed([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new(name));
     void RefreshCommands() { foreach (var c in new[] { DemoCommand, PreviewCommand, ExecuteCommand, StopCommand }) ((AsyncCommand)c).Refresh(); }
-    public async Task RunExclusiveAsync(Func<CancellationToken,Task> work)
+    public async Task RunExclusiveAsync(Func<CancellationToken,Task> work, bool queue = false)
     {
         if (IsBusy) return;
         using var cts = new CancellationTokenSource(); active = cts;
+        RunningQueue = queue;
+        progress.Clear(); Changed(nameof(AccountProgress));
         IsBusy = true; Status = "正在运行"; Current = "准备执行"; Completed = 0; Total = 1;
         try { await work(cts.Token); }
         finally
         {
             active = null;
             if (Current == "准备执行") Current = "等待执行";
+            RunningQueue = false;
             IsBusy = false;
             Status = ConfigValid ? "就绪" : "配置异常";
         }
@@ -59,10 +73,38 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public void Cancel() => active?.Cancel();
     public void Report(QueueProgress p)
     {
-        Total = Math.Max(1,p.Total); Completed = p.Completed;
-        Current = p.Phase switch { QueuePhase.Verifying => "验证 " + p.AccountName, QueuePhase.SwitchingAccount => "切换 " + p.AccountName, QueuePhase.RunningTask => p.AccountName + " / " + p.TaskName, _ => "已完成 " + p.TaskName };
+        progress[p.AccountId] = p;
+        Changed(nameof(AccountProgress));
+        if (selected == null || p.AccountId == selected) ShowProgress(p);
+        else if (!progress.ContainsKey(selected.Value)) SelectAccount(selected);
     }
-    public void Finish(string outcome) => Current = outcome;
+    public static string Describe(QueueProgress p) => p.Phase switch
+    {
+        QueuePhase.Verifying => "核对角色",
+        QueuePhase.RunningTask => p.TaskName,
+        QueuePhase.Failed => "执行失败",
+        QueuePhase.Stopped => "已停止",
+        _ => p.Completed == p.Total ? "已完成" : "已完成 " + p.TaskName
+    };
+    void ShowProgress(QueueProgress p)
+    {
+        Total = Math.Max(1,p.Total); Completed = p.Completed;
+        Current = $"{p.AccountName} · {Describe(p)}  {p.Completed}/{p.Total}";
+    }
+    public void SelectAccount(Guid? id)
+    {
+        selected = id;
+        if (id != null && progress.TryGetValue(id.Value,out var p)) ShowProgress(p);
+        else
+        {
+            Completed = 0; Total = 1;
+            Current = progress.Count > 0 ? "此账号未参与本轮" : "等待执行";
+        }
+    }
+    public void Finish(string outcome)
+    {
+        if (progress.Count == 0) Current = outcome;
+    }
     sealed class AsyncCommand(Func<Task> action, Func<bool> allowed) : ICommand
     {
         bool executing;

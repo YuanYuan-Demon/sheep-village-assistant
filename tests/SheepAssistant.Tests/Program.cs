@@ -96,11 +96,13 @@ sessions.Attach(a, da, a.ExpectedUid); sessions.Attach(b, db, b.ExpectedUid);
 var logs = new List<string>();
 var runner = new QueueRunner(sessions);
 await runner.RunAsync([b, a], true, logs.Add, ct);
-Check(logs.IndexOf("切换账号：B") < logs.IndexOf("切换账号：A") && !da.Calls.Contains("user.visit_friend") && !db.Calls.Contains("user.catch_slave"), "ordered account task isolation");
+Check(logs.Any(s => s.StartsWith("[A] 开始任务")) && logs.Any(s => s.StartsWith("[B] 开始任务")) &&
+    !da.Calls.Contains("user.visit_friend") && !db.Calls.Contains("user.catch_slave"), "per-account logs and isolated tasks");
 var third = new AccountProfile { ExpectedUid = "missing" };
 int before = da.Calls.Count;
-await Fails(() => runner.RunAsync([a, third], true, _ => {}, ct), "preflight all sessions");
-Check(da.Calls.Count == before, "preflight must not partially execute");
+await Fails(() => runner.RunAsync([a, third], true, _ => {}, ct), "missing account failure is reported");
+Check(da.Calls.Count > before, "missing account does not block active account");
+before = da.Calls.Count;
 using var canceled = new CancellationTokenSource(); canceled.Cancel();
 await Fails(() => runner.RunAsync([a, b], true, _ => {}, canceled.Token), "cancel");
 Check(da.Calls.Count == before, "cancel must not execute");
@@ -117,7 +119,9 @@ using var verifyAll = new AccountSessions();
 var good = new DemoSession(a.ExpectedUid); var wrong = new DemoSession("not-b");
 verifyAll.Attach(a, good, a.ExpectedUid); verifyAll.Attach(b, wrong, b.ExpectedUid);
 await Fails(() => new QueueRunner(verifyAll).RunAsync([a,b], true, _ => {}, ct), "later account UID mismatch");
-Check(!good.Calls.Contains("user.catch_slave") && !verifyAll.IsReady(b.Id,b.ExpectedUid), "verify all identities before mutations");
+Check(good.Calls.Contains("user.catch_slave") && !wrong.Calls.Contains("user.visit_friend") && !verifyAll.IsReady(b.Id,b.ExpectedUid),
+    "UID mismatch blocks only the mismatched account");
+await ParallelAccounts.CheckAsync();
 using var customSessions = new AccountSessions();
 var custom = new AccountProfile { ExpectedUid = "extension", Tasks = [new() { Kind = (TaskKind)99 }] };
 customSessions.Attach(custom, new DemoSession(custom.ExpectedUid), custom.ExpectedUid);
