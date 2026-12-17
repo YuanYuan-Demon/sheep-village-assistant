@@ -29,6 +29,23 @@ dotnet publish src/SheepAssistant.Desktop -c Release -r win-x64 --self-contained
 
 本地固定使用 `publish/SheepAssistant/SheepAssistant.exe`，保留同目录依赖。再次发布前关闭助手主窗口，重复上面的命令即可更新。CI 进行 Windows Release 构建、离线测试及发布产物上传。
 
+## 用 act 在本机运行 CI
+
+在 Windows x64 上安装 Git、PowerShell 7、.NET 10 SDK 和 [act](https://github.com/nektos/act)。本机已配置的仓库可以直接运行下列命令。
+
+```powershell
+# 检查当前工作区，包含还没提交的修改
+pwsh -NoProfile -File scripts/Invoke-LocalCI.ps1
+# 只检查当前提交
+pwsh -NoProfile -File scripts/Invoke-LocalCI.ps1 -Revision HEAD
+```
+
+新克隆的仓库可用 `winget install --id nektos.act --exact` 安装 act。脚本优先使用 Git 目录中的 `local-ci/act/act.exe`，其次使用 PATH 中的 `act.exe`。首次运行需要联网获取 Actions 和 NuGet 依赖。脚本通过 [act 的 Windows 本机模式](https://nektosact.com/usage/runners.html) 运行仓库代码，无需 Docker，请仅在信任代码时使用。
+
+确认没有其他 Git 钩子配置后，运行 `git config --local core.hooksPath .githooks` 即可为当前仓库启用自动检查。推送分支时，钩子把待推送的提交检出到临时目录，再运行 `.github/workflows/dotnet.yml` 的 `verify` 作业。检查失败会阻止推送。一次推送中相同的提交只检查一次，删除分支和推送标签会跳过。可用 `git config --local --unset core.hooksPath` 恢复默认钩子目录。
+
+本地验证包括桌面构建、离线回归测试、Windows 窗口测试、x64 打包和更新包校验。运行结束后清理临时副本，保留日常使用的 `publish/SheepAssistant`。本地不上传产物，也不运行 `release.yml`。GitHub 上的验证和正式发布仍由各自的工作流触发。
+
 ## 使用流程
 
 1. 新增账号，填写配置名和论坛账号，应用账号信息。

@@ -13,6 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-dotnet@v5
+        if: ${{ !env.ACT }}
         with:
           dotnet-version: '10.0.x'
       - name: Build desktop
@@ -22,10 +23,11 @@ jobs:
       - name: Run Windows desktop storage and dialog checks
         run: dotnet run --project tests/SheepAssistant.Desktop.Tests/SheepAssistant.Desktop.Tests.csproj -c Release
       - name: Publish Windows x64
-        run: dotnet publish src/SheepAssistant.Desktop/SheepAssistant.Desktop.csproj -c Release -r win-x64 --self-contained true -o publish
+        run: dotnet publish src/SheepAssistant.Desktop/SheepAssistant.Desktop.csproj -c Release -r win-x64 --self-contained true -o TestResults/ci-publish
       - name: Verify actual publish package update
-        run: dotnet run --project tests/SheepAssistant.Desktop.Tests -c Release -- --verify-publish publish
+        run: dotnet run --project tests/SheepAssistant.Desktop.Tests -c Release --no-build -- --verify-publish TestResults/ci-publish
       - uses: actions/upload-artifact@v6
+        if: ${{ !env.ACT }}
         with:
           name: SheepAssistant-win-x64
-          path: publish/
+          path: TestResults/ci-publish/

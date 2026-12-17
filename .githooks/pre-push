@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+
+# Do not leak the parent repository's Git environment to the temporary clone.
+unset $(git rev-parse --local-env-vars)
+
+# A push can update several branches or only delete a ref. Verify each new tip once.
+checked=" "
+while read -r local_ref local_sha remote_ref remote_sha; do
+    case "$remote_ref" in refs/heads/*) ;; *) continue ;; esac
+    case "$local_sha" in *[!0]*) ;; *) continue ;; esac
+    case "$checked" in *" $local_sha "*) continue ;; esac
+    echo "Local CI: $remote_ref ($local_sha)"
+    pwsh -NoProfile -NonInteractive -File scripts/Invoke-LocalCI.ps1 -Revision "$local_sha" </dev/null
+    checked="$checked$local_sha "
+done
