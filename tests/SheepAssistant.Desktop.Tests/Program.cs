@@ -133,6 +133,14 @@ static class Program
             username.Text = "new@example.invalid";
             byUsername.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,byUsername));
             Check(byUsername.IsChecked == true && username.Text == "test" && username.IsReadOnly,"return to bound username");
+            var accounts = (ListBox)main.FindName("Accounts");
+            var bound = (AccountProfile)accounts.SelectedItem;
+            bound.ExpectedUid = "changed-by-login";
+            accounts.SelectedIndex = 1;
+            Check(accounts.SelectedIndex == 1 && username.Text == "other" && accounts.SelectedItems.Count == 1, "switch account after login");
+            bound.ExpectedUid = profile.ExpectedUid;
+            accounts.SelectedIndex = 0;
+            Check(accounts.SelectedIndex == 0 && username.Text == "test", "return to logged in account");
             Check(store.PasswordLoginFolder(profile.Id) != store.BrowserFolder(profile.Id) &&
                 store.PasswordLoginFolder(profile.Id) != store.PasswordLoginFolder(Guid.NewGuid()), "private password login isolation");
             var progress = (ProgressBar?)main.FindName("Progress");

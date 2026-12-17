@@ -22,6 +22,8 @@ public sealed record TaskOptions
 public sealed record TaskSpec
 {
     public Guid Id { get; init; } = Guid.NewGuid();
+    // WPF keeps selected items in a hash table while the row is being edited.
+    public override int GetHashCode() => Id.GetHashCode();
     public bool Enabled { get; set; } = true;
     public TaskKind Kind { get; set; } = TaskKind.Both;
     public TaskOptions Options { get; set; } = new();
@@ -29,6 +31,8 @@ public sealed record TaskSpec
 public sealed record AccountProfile
 {
     public Guid Id { get; init; } = Guid.NewGuid();
+    // Binding a UID or editing a name must not change the selection key.
+    public override int GetHashCode() => Id.GetHashCode();
     public string Name { get; set; } = "新账号";
     public string Username { get; set; } = "";
     LoginMethod? method;
