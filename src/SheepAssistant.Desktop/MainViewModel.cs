@@ -9,6 +9,12 @@ namespace SheepAssistant.Desktop;
 public sealed class MainViewModel : INotifyPropertyChanged
 {
     public ObservableCollection<AccountProfile> Profiles { get; } = [];
+    public IReadOnlySet<Guid> ReadyAccounts { get; private set; } = new HashSet<Guid>();
+    public void UpdateReadyAccounts(AccountSessions sessions)
+    {
+        ReadyAccounts = Profiles.Where(p => sessions.IsReady(p.Id, p.ExpectedUid)).Select(p => p.Id).ToHashSet();
+        Changed(nameof(ReadyAccounts));
+    }
     public ObservableCollection<string> Logs { get; } = [];
     public event PropertyChangedEventHandler? PropertyChanged;
     bool busy, valid = true;
@@ -42,7 +48,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
         using var cts = new CancellationTokenSource(); active = cts;
         IsBusy = true; Status = "正在运行"; Current = "准备执行"; Completed = 0; Total = 1;
         try { await work(cts.Token); }
-        finally { active = null; IsBusy = false; Status = ConfigValid ? "就绪" : "配置异常"; }
+        finally
+        {
+            active = null;
+            if (Current == "准备执行") Current = "等待执行";
+            IsBusy = false;
+            Status = ConfigValid ? "就绪" : "配置异常";
+        }
     }
     public void Cancel() => active?.Cancel();
     public void Report(QueueProgress p)

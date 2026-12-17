@@ -25,7 +25,37 @@ static class Program
             store.Remember(profile, "fake-password");
             Check(store.Restore(profile) == "fake-password", "DPAPI roundtrip");
             Check(store.Restore(profile with { Username = "other" }) == null, "credential account binding");
+            Check(store.Restore(profile with { Method = LoginMethod.Email }) == null, "credential method binding");
+            Check(store.Restore(profile with { ExpectedUid = "other" }) == null, "credential role binding");
+            var legacyEmail = System.Text.Json.JsonSerializer.Deserialize<AccountProfile>("""{"Username":"test@example.invalid"}""")!;
+            Check(legacyEmail.Method == LoginMethod.Email, "legacy email login");
+            store.Save([legacyEmail with { Method = LoginMethod.Username, AlternateLogin = "alternate@example.invalid" }]);
+            var explicitName = store.Load().Single();
+            Check(explicitName.Method == LoginMethod.Username && explicitName.LoginFor(LoginMethod.Email) == "alternate@example.invalid", "explicit username with @");
+            store.Save([profile]);
+            var cookies = new CookieContainer();
+            cookies.Add(new Cookie("forum","mock-forum","/",BrowserCookies.Forum.Host){ Secure = true, HttpOnly = true });
+            cookies.Add(new Cookie("game","mock-game","/",GatewayConfig.Game.Host){ Secure = true, Expires = DateTime.UtcNow.AddDays(1) });
+            cookies.Add(new Cookie("outside","irrelevant","/","example.invalid"));
+            var until = DateTimeOffset.UtcNow.AddDays(1);
+            store.SaveSession(profile,cookies,until);
+            var reopened = new ProfileStore(dir);
+            var jar = reopened.RestoreSession(p, out var restoredUntil);
+            Check(jar != null && restoredUntil == until && jar.Count == 2 &&
+                jar.GetCookies(BrowserCookies.Forum)["forum"] is { Secure:true, HttpOnly:true, Value:"mock-forum" } &&
+                jar.GetCookies(GatewayConfig.Game)["game"]?.Value == "mock-game" &&
+                jar.GetCookies(GatewayConfig.Game)["forum"] == null, "reopen scoped session and preserve flags");
+            Check(store.RestoreSession(p with { ExpectedUid = "wrong" },out _) == null &&
+                store.RestoreSession(p with { Method = LoginMethod.Email },out _) == null &&
+                store.RestoreSession(p with { Username = "wrong" },out _) == null, "session binding");
+            store.SaveSession(p,cookies,DateTimeOffset.UtcNow.AddMinutes(-1));
+            Check(store.RestoreSession(p,out _) == null,"expired session");
+            store.SaveSession(p,cookies,until);
+            store.ForgetSession(p.Id);
+            Check(!store.HasSession(p) && store.Restore(p) == "fake-password","logout preserves only password");
+            store.SaveSession(p,cookies,until);
             store.Forget(profile.Id); Check(store.Restore(profile) == null, "forget credential");
+            Check(Directory.GetFiles(dir,"*.session.bin").Length == 0,"forget also removes session");
             var legacy = Path.Combine(dir,"forum.bin");
             File.WriteAllBytes(legacy,System.Security.Cryptography.ProtectedData.Protect(System.Text.Encoding.UTF8.GetBytes("old-user\nold-password"),null,System.Security.Cryptography.DataProtectionScope.CurrentUser));
             Check(ProfileStore.ReadLegacy(legacy) == ("old-user","old-password") && File.Exists(legacy),"legacy DPAPI import leaves source intact");
@@ -53,7 +83,9 @@ static class Program
                 return Task.CompletedTask;
             }).GetAwaiter().GetResult();
             Check(!vm.IsBusy,"busy reset");
-            var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown }; app.InitializeComponent();
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            app.Resources.MergedDictionaries.Add(new Wpf.Ui.Markup.ThemesDictionary());
+            app.Resources.MergedDictionaries.Add(new Wpf.Ui.Markup.ControlsDictionary());
             foreach (var kind in Enum.GetValues<TaskKind>())
             {
                 var dialog = new TaskSettingsWindow(new TaskSpec { Kind = kind });
@@ -64,10 +96,51 @@ static class Program
             Directory.CreateDirectory(browserFolder); File.WriteAllText(Path.Combine(browserFolder,"fake"),"not a credential");
             Check(browserFolder != store.BrowserFolder(Guid.NewGuid()),"isolated browser storage");
             store.ClearBrowser(profile.Id); Check(!Directory.Exists(browserFolder),"browser profile cleanup");
-            var main = new MainWindow(store);
+            var wrong = new AccountProfile { Name = "错配", Username = "other", ExpectedUid = "other" };
+            var expired = new AccountProfile { Name = "过期", Username = "expired", ExpectedUid = "expired" };
+            store.Save([profile,wrong,expired]);
+            foreach (var account in new[] {profile, wrong, expired})
+            {
+                store.Remember(account,"mockpass");
+                store.SaveSession(account,cookies,account == expired ? DateTimeOffset.UtcNow.AddHours(-1) : until);
+            }
+            var opened = new List<DemoSession>();
+            store.SaveSchedule(new DailySchedule());
+            var main = new MainWindow(new ProfileStore(dir),(saved,_) => {
+                Check(saved.GetCookies(BrowserCookies.Forum)["forum"]?.Value == "mock-forum","use stored cookie");
+                var game = new DemoSession(profile.ExpectedUid);
+                opened.Add(game);
+                return Task.FromResult<IGameSession>(game);
+            });
+            main.WindowStartupLocation = WindowStartupLocation.Manual;
+            main.ShowInTaskbar = false;
+            main.ShowActivated = false;
+            main.Left = main.Top = -5000;
+            main.Show();
+            main.Dispatcher.Invoke(() => { },System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Check(((MainViewModel)main.DataContext).ReadyAccounts.SetEquals([profile.Id]) &&
+                opened.Count == 2 && opened.All(game => game.Calls.SequenceEqual(["user.get"])), "startup only verifies UID and refuses mismatches");
+            Check(!store.HasSession(wrong) && !store.HasSession(expired) &&
+                store.RestoreSession(profile,out var afterStartup) != null && afterStartup == until,"startup removes expired and mismatched sessions without extending expiry");
             Check(main.DataContext is MainViewModel && main.Content != null, "Fluent main window XAML and view model constructed");
+            var username = (TextBox)main.FindName("Username");
+            var byEmail = (RadioButton)main.FindName("ByEmail");
+            var byUsername = (RadioButton)main.FindName("ByUsername");
+            Check(byUsername.IsChecked == true && username.IsReadOnly && username.Text == "test","bound username");
+            byEmail.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,byEmail));
+            Check(byEmail.IsChecked == true && !username.IsReadOnly && username.Text == "","switch to new email");
+            Check(((PasswordBox)main.FindName("Password")).Password.Length == 0,"no password reuse on unverified email");
+            username.Text = "new@example.invalid";
+            byUsername.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,byUsername));
+            Check(byUsername.IsChecked == true && username.Text == "test" && username.IsReadOnly,"return to bound username");
             Check(store.PasswordLoginFolder(profile.Id) != store.BrowserFolder(profile.Id) &&
                 store.PasswordLoginFolder(profile.Id) != store.PasswordLoginFolder(Guid.NewGuid()), "private password login isolation");
+            var progress = (ProgressBar?)main.FindName("Progress");
+            Check(progress != null, "main progress bar is named for binding regression checks");
+            Check(BindingOperations.GetBinding(progress!, RangeBase.ValueProperty)?.Mode == BindingMode.OneWay,
+                "read-only Completed progress binding must be one-way");
+            Check(BindingOperations.GetBinding(progress!, RangeBase.MaximumProperty)?.Mode == BindingMode.OneWay,
+                "read-only Total progress binding must be one-way");
             main.Close();
             app.Shutdown();
             Console.WriteLine("All Windows desktop storage and dialog checks passed.");

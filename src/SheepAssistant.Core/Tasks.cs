@@ -31,6 +31,10 @@ public sealed record AccountProfile
     public Guid Id { get; init; } = Guid.NewGuid();
     public string Name { get; set; } = "新账号";
     public string Username { get; set; } = "";
+    LoginMethod? method;
+    public LoginMethod Method { get => method ?? LoginFields.Infer(Username); set => method = value; }
+    public string AlternateLogin { get; set; } = "";
+    public string LoginFor(LoginMethod mode) => mode == Method ? Username : AlternateLogin;
     public string ExpectedUid { get; set; } = "";
     public bool Enabled { get; set; } = true;
     public List<TaskSpec> Tasks { get; set; } = [new()];

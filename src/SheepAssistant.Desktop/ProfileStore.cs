@@ -1,4 +1,5 @@
 using System.IO;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
 using SheepAssistant.Core;
@@ -51,6 +52,7 @@ public sealed class ProfileStore
     }
     string Config => Path.Combine(folder, "profiles.json");
     string Secret(Guid id) => Path.Combine(folder, id.ToString("N") + ".bin");
+    string SessionFile(Guid id) => Path.Combine(folder, id.ToString("N") + ".session.bin");
     void Write(string path, byte[] data)
     {
         var dir = Path.GetDirectoryName(path)!; Directory.CreateDirectory(dir);
@@ -63,26 +65,67 @@ public sealed class ProfileStore
         if (!File.Exists(Config)) return [];
         var p = JsonSerializer.Deserialize<List<AccountProfile>>(File.ReadAllBytes(Config)) ?? throw new InvalidDataException("配置无效");
         if (p.Select(x => x.Id).Distinct().Count() != p.Count || p.Any(x => x.Id == Guid.Empty || x.Tasks == null || x.ExpectedUid == null || x.Username == null || x.Name == null ||
+            x.AlternateLogin == null || !Enum.IsDefined(x.Method) ||
             x.Tasks.Any(t => t.Options == null || t.Id == Guid.Empty) || x.Tasks.Select(t => t.Id).Distinct().Count() != x.Tasks.Count))
             throw new InvalidDataException("配置结构无效");
         return p;
     }
     public void Save(IEnumerable<AccountProfile> profiles) => Write(Config, JsonSerializer.SerializeToUtf8Bytes(profiles, json));
-    record SecretValue(string Username, string Password);
+    record SecretValue(string Username, string Password, LoginMethod? Method = null, string? Uid = null);
+    void WriteProtected<T>(string path, Guid id, T value)
+    {
+        var plain = JsonSerializer.SerializeToUtf8Bytes(value);
+        try { Write(path, ProtectedData.Protect(plain, id.ToByteArray(), DataProtectionScope.CurrentUser)); }
+        finally { CryptographicOperations.ZeroMemory(plain); }
+    }
+    T? ReadProtected<T>(string path, Guid id) where T : class
+    {
+        if (!File.Exists(path)) return null;
+        var plain = ProtectedData.Unprotect(File.ReadAllBytes(path), id.ToByteArray(), DataProtectionScope.CurrentUser);
+        try { return JsonSerializer.Deserialize<T>(plain); }
+        finally { CryptographicOperations.ZeroMemory(plain); }
+    }
     public void Remember(AccountProfile profile, string password)
     {
-        var plain = JsonSerializer.SerializeToUtf8Bytes(new SecretValue(profile.Username, password));
-        try { Write(Secret(profile.Id), ProtectedData.Protect(plain, profile.Id.ToByteArray(), DataProtectionScope.CurrentUser)); }
-        finally { CryptographicOperations.ZeroMemory(plain); }
+        ForgetSession(profile.Id);
+        WriteProtected(Secret(profile.Id), profile.Id, new SecretValue(profile.Username, password, profile.Method, profile.ExpectedUid));
     }
     public string? Restore(AccountProfile profile)
     {
-        var path = Secret(profile.Id); if (!File.Exists(path)) return null;
-        var plain = ProtectedData.Unprotect(File.ReadAllBytes(path), profile.Id.ToByteArray(), DataProtectionScope.CurrentUser);
-        try { var s = JsonSerializer.Deserialize<SecretValue>(plain); return s?.Username == profile.Username ? s.Password : null; }
-        finally { CryptographicOperations.ZeroMemory(plain); }
+        var s = ReadProtected<SecretValue>(Secret(profile.Id), profile.Id);
+        return s != null && s.Username == profile.Username && (s.Uid == null || s.Uid == profile.ExpectedUid) &&
+            (s.Method ?? LoginFields.Infer(s.Username)) == profile.Method ? s.Password : null;
     }
-    public void Forget(Guid id) { if (File.Exists(Secret(id))) File.Delete(Secret(id)); }
+
+    record SiteCookie(string Name, string Value, string Path, string Domain, bool Secure, bool HttpOnly, DateTime Expires);
+    record SavedSession(string User, LoginMethod Method, string Uid, DateTimeOffset Until, SiteCookie[] Cookies);
+    public bool HasSession(AccountProfile p) => p.ExpectedUid.Length > 0 && File.Exists(Secret(p.Id)) && File.Exists(SessionFile(p.Id));
+    public void SaveSession(AccountProfile p, CookieContainer jar, DateTimeOffset? until = null)
+    {
+        if (p.ExpectedUid.Length == 0 || !File.Exists(Secret(p.Id))) throw new InvalidOperationException("未绑定角色或未记住密码");
+        var limit = DateTimeOffset.UtcNow.AddDays(30);
+        var expires = until is { } existing && existing < limit ? existing : limit;
+        var scoped = BrowserCookies.Import(jar.GetAllCookies().Cast<Cookie>());
+        var cookies = scoped.GetAllCookies().Cast<Cookie>().Select(c =>
+            new SiteCookie(c.Name, c.Value, c.Path, c.Domain, c.Secure, c.HttpOnly, c.Expires)).ToArray();
+        WriteProtected(SessionFile(p.Id), p.Id, new SavedSession(p.Username, p.Method, p.ExpectedUid, expires, cookies));
+    }
+    public CookieContainer? RestoreSession(AccountProfile p, out DateTimeOffset until)
+    {
+        until = default;
+        if (!HasSession(p)) return null;
+        var state = ReadProtected<SavedSession>(SessionFile(p.Id), p.Id);
+        if (state == null || state.User != p.Username || state.Method != p.Method || state.Uid != p.ExpectedUid) return null;
+        if (state.Until <= DateTimeOffset.UtcNow) { ForgetSession(p.Id); return null; }
+        until = state.Until;
+        var jar = BrowserCookies.Import(state.Cookies.Select(c => new Cookie(c.Name, c.Value, c.Path, c.Domain)
+            { Secure = c.Secure, HttpOnly = c.HttpOnly, Expires = c.Expires }));
+        if (jar.GetCookies(BrowserCookies.Forum).Count > 0) return jar;
+        ForgetSession(p.Id);
+        return null;
+    }
+    public void ForgetSession(Guid id) => File.Delete(SessionFile(id));
+    public void Forget(Guid id) { ForgetSession(id); File.Delete(Secret(id)); }
 }
 
 public sealed record RunHistory(Guid Id, DateTimeOffset Started, DateTimeOffset Finished, string Mode, string Outcome, string[] Accounts, string[] Lines);
