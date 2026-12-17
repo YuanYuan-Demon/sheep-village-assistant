@@ -55,7 +55,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         InitializeComponent(); DataContext = vm;
         vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(MainViewModel.IsBusy)) { UpdateState(); UpdateIdentity(); } };
         execution = new(sessions);
-        TaskTypes.ItemsSource = TaskRegistry.Default.All; TaskTypes.SelectedIndex = 0;
+        SetupTaskMenu();
         logView = new ListCollectionView(vm.Logs) { Filter = item => MatchesLog((LogEntry)item) };
         Logs.ItemsSource = logView;
         SetupOverview();
@@ -64,7 +64,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         if (profiles.Count == 0) profiles.Add(new AccountProfile { Name = "默认账号" });
         Accounts.ItemsSource = profiles; Accounts.SelectedIndex = 0;
         TaskReorder = new LiveReorder(Tasks, node => Ancestor<DataGridRowHeader>(node) == null ? null : Ancestor<DataGridRow>(node),
-            CommitTasks, (from, to) => MoveTask((TaskSpec)Tasks.Items[from], to));
+            () => vm.CanEdit && CommitTasks(), (from, to) => MoveTask((TaskSpec)Tasks.Items[from], to));
         AccountReorder = new LiveReorder(Accounts, node => !busy && Ancestor<CheckBox>(node) == null ? Ancestor<ListBoxItem>(node) : null,
             () => !busy && CommitTasks(), (from, to) => { profiles.Move(from, to); TrySave(); });
         try { schedule = store.LoadSchedule(); } catch { Log("定时配置读取失败，定时运行已禁用。"); }
@@ -149,7 +149,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         ScheduleButton.IsEnabled = !busy && configValid;
         ScheduleButton.Content = schedule.Enabled ? "定时 " + schedule.At.ToString("HH:mm") : "定时设置";
         StateDot.Fill = !configValid ? Brushes.IndianRed : busy ? Brushes.DarkOrange : (Brush)FindResource("Pine");
-        Status.Text = vm.RunningQueue ? "运行中  ·  可切换账号查看进度" : busy ? "正在处理，请稍候" : configValid ? "就绪    ·    点击任务展开编辑，拖动行头调整顺序" : "配置异常，请修复 profiles.json 后重启";
+        Status.Text = vm.RunningQueue ? "运行中  ·  可切换账号查看进度" : busy ? "正在处理，请稍候" : configValid ? "就绪    ·    左键设置任务，右键更多操作，拖动行头排序" : "配置异常，请修复 profiles.json 后重启";
         StopButton.Content = vm.RunningQueue ? "全部停止" : "停止";
     }
     async Task Busy(Func<CancellationToken, Task> action, bool queue = false)
@@ -164,7 +164,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             if (closeAfterStop) _ = Dispatcher.InvokeAsync(() => { if (!closed && closeAfterStop) Close(); });
         }
     }
-    bool CommitTasks() => CloseEditor(true) && Tasks.CommitEdit(DataGridEditingUnit.Cell, true) && Tasks.CommitEdit(DataGridEditingUnit.Row, true);
     void ClearPending()
     {
         reconnectExpiry.Stop();
@@ -194,7 +193,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         ProfileName.Text = selected?.Name ?? "";
         alternateInput = selected?.AlternateLogin ?? "";
         ShowLoginMethod(selected?.Method ?? LoginMethod.Username, selected?.Username ?? "");
-        Tasks.ItemsSource = selected?.Tasks;
+        BindTasks();
         if (vm.RunningQueue && selected != null && vm.AccountProgress.TryGetValue(selected.Id,out var state)) HighlightTask(state);
         UpdateIdentity(); UpdateState();
     }
@@ -281,10 +280,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     }
     void AccountUp(object s, RoutedEventArgs e) => MoveAccount(-1);
     void AccountDown(object s, RoutedEventArgs e) => MoveAccount(1);
-    void RefreshTasks(TaskSpec? item = null) { Tasks.Items.Refresh(); Tasks.SelectedItem = item; TrySave(); }
-    void Add(TaskKind kind) { if (selected == null || !CommitTasks()) return; var t = new TaskSpec { Kind = kind }; selected.Tasks.Add(t); RefreshTasks(t); }
-    void AddRegisteredTask(object s, RoutedEventArgs e) { if (TaskTypes.SelectedItem is ITaskHandler handler) Add(handler.Kind); }
-    void RemoveTask(object s, RoutedEventArgs e) { if (selected != null && CommitTasks() && Tasks.SelectedItem is TaskSpec t) { selected.Tasks.Remove(t); RefreshTasks(); } }
     void MoveTask(TaskSpec t, int j)
     {
         if (busy || selected == null || !CommitTasks()) return;
@@ -301,10 +296,16 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     void TaskMouseDown(object s, MouseButtonEventArgs e)
     {
         if (e.OriginalSource is not DependencyObject node || Ancestor<DataGridRow>(node)?.Item is not TaskSpec t) return;
-        if (Ancestor<DataGridCell>(node)?.Column is DataGridTextColumn { Binding: Binding { ConverterParameter: string field } })
+        var column = Ancestor<DataGridCell>(node)?.Column;
+        if (column is DataGridTextColumn { Binding: Binding { ConverterParameter: string field } })
         {
             e.Handled = true;
             OpenEditor(t,field);
+        }
+        else if (column == Tasks.Columns[1] && OverviewVisible)
+        {
+            e.Handled = true;
+            OpenEditor(t,null);
         }
     }
     async void PrepareLogin(object s, RoutedEventArgs e)
@@ -652,8 +653,9 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         if (state.AccountId != selected?.Id) return;
         var task = selected.Tasks.FirstOrDefault(t => t.Id == state.TaskId);
+        if (task == null) return;
         Tasks.SelectedItem = task;
-        if (task != null) Tasks.ScrollIntoView(task);
+        Tasks.ScrollIntoView(task);
     }
     void ReportAccount(QueueProgress state)
     {

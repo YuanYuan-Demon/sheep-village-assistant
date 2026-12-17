@@ -123,9 +123,9 @@ static class Program
                 }
                 var amount = (TextBox)panel.FindName(kind == TaskKind.Workers ? "Budget" : "MaxWolves");
                 amount.Text = "-1";
-                Check(!panel.TryRead(out _), "invalid inline task amount");
+                Check(!panel.TryRead(out _), "invalid task amount");
                 amount.Text = "71";
-                Check(panel.TryRead(out var edit) && (kind == TaskKind.Workers ? edit.Options.Budget : edit.Options.MaxWolves) == 71, "inline task changes");
+                Check(panel.TryRead(out var edit) && (kind == TaskKind.Workers ? edit.Options.Budget : edit.Options.MaxWolves) == 71, "task changes");
             }
             var browserFolder = store.BrowserFolder(profile.Id);
             Directory.CreateDirectory(browserFolder); File.WriteAllText(Path.Combine(browserFolder,"fake"),"not a credential");
@@ -172,6 +172,8 @@ static class Program
             Check(byUsername.IsChecked == true && username.Text == "test" && username.IsReadOnly,"return to bound username");
             var tasks = (DataGrid)main.FindName("Tasks");
             Check(tasks.Columns.Count == 8 && tasks.Columns[0] is DataGridTemplateColumn, "single-click task toggles");
+            Check(tasks.Columns.Count(c => c.Visibility == Visibility.Visible) == 2, "compact queue by default");
+            ClickButton(main, "ShowOverview");
             var options = ((Button)main.FindName("OverviewButton")).ContextMenu.Items.OfType<MenuItem>().ToList();
             Check(tasks.Columns.Where(c => c.Visibility == Visibility.Visible).Select(c => c.Header.ToString())
                 .SequenceEqual(["启用","任务","预算","最大敲狼"]), "restore selected overview columns");
@@ -192,17 +194,33 @@ static class Program
             main.UpdateLayout();
             var firstTask = (TaskSpec)tasks.Items[0];
             main.OpenEditor(firstTask,"MaxWolves");
-            var row = (DataGridRow)tasks.ItemContainerGenerator.ContainerFromIndex(0);
-            Check(row.DetailsVisibility == Visibility.Visible && row.Tag is TaskEditor,"row expands");
-            var editor = (TaskEditor)row.Tag;
+            var pane = (ContentControl)main.FindName("TaskSettings");
+            var editor = (TaskEditor)pane.Content;
+            Check(pane.IsVisible && editor.Original == firstTask && tasks.Columns.Count(c => c.Visibility == Visibility.Visible) == 2,
+                "overview opens settings alongside the compact queue");
+            ((TextBox)editor.FindName("MaxWolves")).Text = "-1";
+            tasks.SelectedIndex = 1;
+            Check(tasks.SelectedIndex == 0 && ReferenceEquals(pane.Content,editor), "invalid value blocks selection change");
             ((TextBox)editor.FindName("MaxWolves")).Text = "37";
             ((Button)editor.FindName("Save")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-            Check(firstTask.Options.MaxWolves == 37 && store.Load().First().Tasks[0].Options.MaxWolves == 37,"save inline settings");
+            Check(firstTask.Options.MaxWolves == 37 && store.Load().First().Tasks[0].Options.MaxWolves == 37,"save task settings");
             main.OpenEditor(firstTask,null);
-            editor = (TaskEditor)((DataGridRow)tasks.ItemContainerGenerator.ContainerFromIndex(0)).Tag;
+            editor = (TaskEditor)pane.Content;
             ((TextBox)editor.FindName("MaxWolves")).Text = "99";
             ((Button)editor.FindName("Cancel")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-            Check(firstTask.Options.MaxWolves == 37, "cancel inline settings");
+            Check(firstTask.Options.MaxWolves == 37, "cancel task settings");
+            tasks.SelectedIndex = 1;
+            main.UpdateLayout();
+            main.Width = main.MinWidth;
+            main.Height = main.MinHeight;
+            main.UpdateLayout();
+            app.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => { }));
+            var budgetBox = (TextBox)((TaskEditor)pane.Content).FindName("Budget");
+            Check(budgetBox.IsVisible && budgetBox.ActualWidth > 100 && ((Button)main.FindName("AddTaskButton")).IsVisible,
+                "compact window keeps settings and task controls available");
+            main.Width = 1320;
+            main.Height = 840;
+            tasks.SelectedIndex = 0;
             main.UpdateLayout();
             var moving = (DataGridRow)tasks.ItemContainerGenerator.ContainerFromIndex(0);
             var next = (DataGridRow)tasks.ItemContainerGenerator.ContainerFromIndex(1);
@@ -243,6 +261,7 @@ static class Program
                 ShowActivated = false, ShowInTaskbar = false, Left = -5000, Top = -5000 };
             idle.Show();
             CheckVisitQueue(idle,idleStore);
+            CheckTaskActions(idle,idleStore);
             idle.Close();
             Check(!app.Windows.Cast<Window>().Contains(idle) && idleStore.Load().Count == 1,"idle close saves and exits instead of hiding");
             app.Shutdown();
@@ -250,15 +269,17 @@ static class Program
         }
         finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
     }
+    static void ClickButton(FrameworkElement view, string name) =>
+        ((Button)view.FindName(name)).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+    static void ClickItem(MenuItem item) => item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent,item));
     static void CheckVisitQueue(MainWindow window, ProfileStore store)
     {
         window.UpdateLayout();
-        var types = (ComboBox)window.FindName("TaskTypes");
-        types.SelectedItem = types.Items.Cast<ITaskHandler>().Single(item => item.Kind == TaskKind.VisitRewards);
-        var add = ((StackPanel)types.Parent).Children.OfType<Button>().Single(button => Equals(button.Content,"添加任务"));
-        Check(add.IsEnabled && types.Text == "访问好友奖励","visit reward is selectable");
-        add.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,add));
-        add.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,add));
+        var types = ((Button)window.FindName("AddTaskButton")).ContextMenu.Items.Cast<MenuItem>();
+        var add = types.Single(item => item.Tag is TaskKind.VisitRewards);
+        Check(Equals(add.Header,"访问好友奖励"),"visit reward is selectable");
+        ClickItem(add);
+        ClickItem(add);
         var save = (Button)window.FindName("SaveButton");
         save.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,save));
         var saved = store.Load().Single();
@@ -277,6 +298,76 @@ static class Program
         var history = System.Text.Json.JsonSerializer.Deserialize<RunHistory>(File.ReadAllBytes(file))!;
         Check(history.Mode == "离线模拟" && history.Outcome == "成功" && lines.All(history.Lines.Contains),
             "history includes the confirmed visit counts");
+    }
+    static void CheckTaskActions(MainWindow window, ProfileStore store)
+    {
+        var vm = (MainViewModel)window.DataContext;
+        var account = vm.Profiles.Single();
+        var tasks = (DataGrid)window.FindName("Tasks");
+        var pane = (ContentControl)window.FindName("TaskSettings");
+        MenuItem Action(string name) => tasks.ContextMenu.Items.OfType<MenuItem>().Single(x => Equals(x.Header,name));
+        void RunDemo(string name)
+        {
+            var item = Action(name).Items.Cast<MenuItem>().Single(x => x.Tag is "Demo");
+            window.Dispatcher.InvokeAsync(() => ClickItem(item));
+            window.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => {}));
+        }
+        var types = ((Button)window.FindName("AddTaskButton")).ContextMenu.Items.Cast<MenuItem>();
+        ClickItem(types.Single(item => item.Tag is TaskKind.Workers));
+        var editor = (TaskEditor)pane.Content;
+        ((TextBox)editor.FindName("Budget")).Text = "3200";
+        ClickItem(Action("复制"));
+        Check(tasks.SelectedIndex == 3 && account.Tasks[2].Id != account.Tasks[3].Id &&
+            !ReferenceEquals(account.Tasks[2].Options,account.Tasks[3].Options) && account.Tasks[3].Options.Budget == 3200,
+            "copy after original has independent settings");
+        ClickItem(Action("重命名"));
+        editor = (TaskEditor)pane.Content;
+        ((TextBox)editor.FindName("TaskName")).Text = "第二轮";
+        ((TextBox)editor.FindName("Budget")).Text = "1200";
+        tasks.SelectedIndex = 0;
+        Check(((TaskEditor)pane.Content).Original == account.Tasks[0] && account.Tasks[3].Name == "第二轮" &&
+            account.Tasks[2].Options.Budget == 3200 && account.Tasks[3].Options.Budget == 1200,
+            "switch task commits edits to the original row");
+        ClickButton(window,"ClearTasks");
+        Check(store.Load().Single().Tasks is { Count: 4 } uncheckedTasks && uncheckedTasks.All(t => !t.Enabled),
+            "clear only unchecks the queue");
+        ClickButton(window,"SelectAllTasks");
+        Check(store.Load().Single().Tasks.All(t => t.Enabled), "select all persisted");
+        tasks.SelectedIndex = 3;
+        ClickItem(Action("上移"));
+        Check(tasks.SelectedIndex == 2 && store.Load().Single().Tasks[2].Name == "第二轮","move up persists");
+        ClickItem(Action("下移"));
+        Check(tasks.SelectedIndex == 3 && store.Load().Single().Tasks[3].Name == "第二轮","move down persists");
+        window.UpdateLayout();
+        var draft = (TaskEditor)pane.Content;
+        ((TextBox)draft.FindName("Budget")).Text = "invalid";
+        window.Dispatcher.InvokeAsync(() => window.RunPlan(true,true,store.Load(),true));
+        window.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => {}));
+        Check(!vm.IsBusy && vm.Completed == 4 && ReferenceEquals(draft,pane.Content) &&
+            ((TextBox)draft.FindName("Budget")).Text == "invalid", "scheduled run uses disk settings and preserves unfinished form");
+        ClickButton(draft,"Cancel");
+        account.Enabled = false;
+        window.UpdateLayout();
+        foreach (int i in new[] { 1, 2 })
+        {
+            var cell = (ContentPresenter)tasks.Columns[0].GetCellContent(account.Tasks[i]);
+            var check = (CheckBox)cell.ContentTemplate.FindName("EnabledCheck",cell);
+            check.IsChecked = false;
+            check.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        }
+        Check(((TextBlock)window.FindName("TaskCount")).Text == "2 / 4" &&
+            store.Load().Single().Tasks.Select(t => t.Enabled).SequenceEqual([true,false,false,true]), "row toggles persist and update count");
+        tasks.SelectedIndex = 1;
+        RunDemo("单次运行");
+        Check(!vm.IsBusy && vm.Total == 1 && vm.Completed == 1 && vm.AccountProgress[account.Id].TaskId == account.Tasks[1].Id,
+            "single run includes the clicked task even if unchecked");
+        RunDemo("从此处运行");
+        var saved = store.Load().Single();
+        Check(!vm.IsBusy && vm.Total == 2 && vm.Completed == 2 && vm.AccountProgress[account.Id].TaskId == account.Tasks[3].Id &&
+            vm.Logs.Any(l => l.Text.Contains("开始任务：第二轮（抓苦工）")),"from here skips earlier and unchecked subsequent tasks");
+        Check(!saved.Enabled && saved.Tasks.Select(t => t.Enabled).SequenceEqual([true,false,false,true]),"partial runs leave checks unchanged");
+        ClickItem(Action("删除"));
+        Check(store.Load().Single().Tasks.Count == 3 && tasks.SelectedIndex == 2,"delete selects adjacent task");
     }
     sealed class PausedSession(string uid) : IGameSession
     {

@@ -26,6 +26,9 @@ public sealed record TaskSpec
     // WPF keeps selected items in a hash table while the row is being edited.
     public override int GetHashCode() => Id.GetHashCode();
     public bool Enabled { get; set; } = true;
+    public string Name { get; set; } = "";
+    public string DisplayName() => string.IsNullOrWhiteSpace(Name) ? TaskLabels.Name(Kind) : Name;
+    public string RunTitle(string title) => string.IsNullOrWhiteSpace(Name) ? title : $"{Name}（{title}）";
     public TaskKind Kind { get; set; } = TaskKind.Workers;
     public TaskOptions Options { get; set; } = new();
 }
@@ -318,15 +321,16 @@ public sealed class QueueRunner(AccountSessions sessions, TaskRegistry? registry
                     {
                         stop.ThrowIfCancellationRequested();
                         var handler = handlers.Resolve(t.Kind);
-                        Write("开始任务：" + handler.Title);
-                        Report(QueuePhase.RunningTask,t.Id,handler.Title);
+                        var title = t.RunTitle(handler.Title);
+                        Write("开始任务：" + title);
+                        Report(QueuePhase.RunningTask,t.Id,title);
                         TaskResult result;
                         try { result = await handler.ExecuteAsync(session,p.ExpectedUid,t,execute,Write,stop); }
                         catch (OperationCanceledException) when (stop.IsCancellationRequested) { throw; }
                         catch { sessions.Detach(p.Id); throw; }
                         Write(handler.Summarize(result));
                         done++;
-                        Report(QueuePhase.TaskCompleted,t.Id,handler.Title);
+                        Report(QueuePhase.TaskCompleted,t.Id,title);
                     }
                     return true;
                 }

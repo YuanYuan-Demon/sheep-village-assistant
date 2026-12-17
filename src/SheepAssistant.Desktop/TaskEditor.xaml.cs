@@ -3,20 +3,22 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using SheepAssistant.Core;
 
 namespace SheepAssistant.Desktop;
 
 public partial class TaskEditor : UserControl
 {
-    readonly TaskSpec original;
+    internal TaskSpec Original { get; }
+    string defaultName = "";
+    internal bool IsDirty { get; set; }
     public event Action<bool>? Finished;
 
     public TaskEditor(TaskSpec task)
     {
         InitializeComponent();
-        original = task;
+        Original = task;
+        TaskName.Text = task.Name;
         Kind.ItemsSource = TaskRegistry.Default.All;
         Kind.SelectedValue = task.Kind;
         foreach (var choice in Enum.GetValues<Core.Strategy>())
@@ -28,29 +30,34 @@ public partial class TaskEditor : UserControl
         MinPower.Text = o.MinPower.ToString(CultureInfo.InvariantCulture);
         MaxHires.Text = o.MaxHires.ToString(CultureInfo.InvariantCulture);
         MaxWolves.Text = o.MaxWolves.ToString(CultureInfo.InvariantCulture);
+        AddHandler(TextBox.TextChangedEvent, new TextChangedEventHandler((_, _) => IsDirty = true));
+        Kind.SelectionChanged += (_, _) => IsDirty = true;
+        Strategy.SelectionChanged += (_, _) => IsDirty = true;
     }
 
-    void SlideOpen(object sender, RoutedEventArgs e)
+    void FitSettings(object sender, SizeChangedEventArgs e)
     {
-        if (!SystemParameters.ClientAreaAnimation) { BringIntoView(); return; }
-        var slide = new DoubleAnimation(0, 125, TimeSpan.FromMilliseconds(170))
-        {
-            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }, FillBehavior = FillBehavior.Stop
-        };
-        slide.Completed += (_, _) => { if (IsLoaded) BringIntoView(); };
-        BeginAnimation(MaxHeightProperty, slide);
+        if (!e.HeightChanged) return;
+        bool compact = e.NewSize.Height < 232;
+        int gap = compact ? 3 : 11;
+        TaskFields.Margin = new Thickness(0, 0, 0, gap);
+        SilverFields.Margin = new Thickness(0, gap, 0, 0);
+        foreach (var field in new Control[] { Kind, TaskName, Strategy, MinPower, MaxHires, Budget, Reserve, MaxWolves })
+            field.Height = compact ? 28 : 36;
     }
 
     void KindChanged(object sender, SelectionChangedEventArgs e)
     {
-        bool hires = Equals(Kind.SelectedValue, TaskKind.Workers);
-        Workers.Visibility = hires ? Visibility.Visible : Visibility.Collapsed;
-        Wolves.Visibility = Equals(Kind.SelectedValue, TaskKind.Wolves) ? Visibility.Visible : Visibility.Collapsed;
-        Visits.Visibility = Equals(Kind.SelectedValue, TaskKind.VisitRewards) ? Visibility.Visible : Visibility.Collapsed;
+        if (Kind.SelectedValue is not TaskKind kind) return;
+        if (TaskName.Text == defaultName) TaskName.Text = TaskLabels.Name(kind);
+        defaultName = TaskLabels.Name(kind);
+        Workers.Visibility = kind == TaskKind.Workers ? Visibility.Visible : Visibility.Collapsed;
+        Wolves.Visibility = kind == TaskKind.Wolves ? Visibility.Visible : Visibility.Collapsed;
+        Visits.Visibility = kind == TaskKind.VisitRewards ? Visibility.Visible : Visibility.Collapsed;
         Hint.Foreground = (Brush)FindResource("Quiet");
-        Hint.Text = Kind.SelectedValue switch
+        Hint.Text = kind switch
         {
-            TaskKind.Workers => "预算和预留按银币计算",
+            TaskKind.Workers => "预算和次数上限仅适用于本任务",
             TaskKind.Wolves => "只处理好友名单中的间谍狼",
             _ => "预览只估算奖励，不进入好友地图"
         };
@@ -65,7 +72,7 @@ public partial class TaskEditor : UserControl
 
     public bool TryRead(out TaskSpec result)
     {
-        result = original;
+        result = Original;
         long Number(TextBox field, string label, long max = long.MaxValue)
         {
             if (long.TryParse(field.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n <= max) return n;
@@ -77,8 +84,13 @@ public partial class TaskEditor : UserControl
         }
         try
         {
-            var kind = (TaskKind)Kind.SelectedValue;
-            var options = original.Options with { };
+            if (Kind.SelectedValue is not TaskKind kind || (kind == TaskKind.Workers && Strategy.SelectedValue == null))
+            {
+                Hint.Foreground = Brushes.IndianRed;
+                Hint.Text = "请选择有效的任务类型和策略";
+                return false;
+            }
+            var options = Original.Options with { };
             if (kind == TaskKind.Workers)
             {
                 options.Strategy = (Core.Strategy)Strategy.SelectedValue;
@@ -88,7 +100,8 @@ public partial class TaskEditor : UserControl
                 options.MaxHires = (int)Number(MaxHires,"最大雇佣",int.MaxValue);
             }
             else if (kind == TaskKind.Wolves) options.MaxWolves = (int)Number(MaxWolves,"最大敲狼",int.MaxValue);
-            result = original with { Kind = kind, Options = options };
+            var name = TaskName.Text.Trim();
+            result = Original with { Name = name == defaultName ? "" : name, Kind = kind, Options = options };
             return true;
         }
         catch (FormatException) { return false; }

@@ -35,6 +35,7 @@ public sealed class TaskValueConverter : IValueConverter
         var o = task.Options;
         return parameter switch
         {
+            "Name" => task.DisplayName(),
             "Kind" => TaskLabels.Name(task.Kind),
             "MaxWolves" => task.Kind == TaskKind.Wolves ? o.MaxWolves.ToString() : "—",
             _ when task.Kind != TaskKind.Workers => "—",
