@@ -103,8 +103,11 @@ public sealed class ProfileStore
     }
     public void Remember(AccountProfile profile, string password)
     {
-        ForgetSession(profile.Id);
+        if (profile.Username.Length == 0 || password.Length == 0) throw new InvalidOperationException("请填写账号和密码");
+        try { if (Restore(profile) == password) return; }
+        catch (CryptographicException) { /* Allow replacement of credentials from another Windows user. */ }
         WriteProtected(Secret(profile.Id), profile.Id, new SecretValue(profile.Username, password, profile.Method, profile.ExpectedUid));
+        ForgetSession(profile.Id);
     }
     public string? Restore(AccountProfile profile)
     {
@@ -112,13 +115,14 @@ public sealed class ProfileStore
         return s != null && s.Username == profile.Username && (s.Uid == null || s.Uid == profile.ExpectedUid) &&
             (s.Method ?? LoginFields.Infer(s.Username)) == profile.Method ? s.Password : null;
     }
+    public bool HasPassword(AccountProfile p) => p.Username.Length > 0 && File.Exists(Secret(p.Id));
 
     record SiteCookie(string Name, string Value, string Path, string Domain, bool Secure, bool HttpOnly, DateTime Expires);
     record SavedSession(string User, LoginMethod Method, string Uid, DateTimeOffset Until, SiteCookie[] Cookies);
-    public bool HasSession(AccountProfile p) => p.ExpectedUid.Length > 0 && File.Exists(Secret(p.Id)) && File.Exists(SessionFile(p.Id));
+    public bool HasSession(AccountProfile p) => File.Exists(SessionFile(p.Id));
     public void SaveSession(AccountProfile p, CookieContainer jar, DateTimeOffset? until = null)
     {
-        if (p.ExpectedUid.Length == 0 || !File.Exists(Secret(p.Id))) throw new InvalidOperationException("未绑定角色或未记住密码");
+        if (p.ExpectedUid.Length == 0 && p.Username.Length == 0) throw new InvalidOperationException("缺少账号信息");
         var limit = DateTimeOffset.UtcNow.AddDays(30);
         var expires = until is { } existing && existing < limit ? existing : limit;
         var scoped = BrowserCookies.Import(jar.GetAllCookies().Cast<Cookie>());

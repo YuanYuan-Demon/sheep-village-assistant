@@ -8,6 +8,7 @@ namespace SheepAssistant.Core;
 
 public sealed class ReadFailure(string message) : Exception(message);
 public sealed class GameLoginPending(string message) : InvalidOperationException(message);
+public sealed class ForumSessionExpired(string message) : InvalidOperationException(message);
 public record Reply(object? Data, DateTimeOffset Now);
 public interface IGameSession : IDisposable
 {
@@ -40,8 +41,8 @@ public sealed record GatewayConfig(Uri Base, string SessionName, string SessionV
         var source = Regex.Replace(html, @"<!--[\s\S]*?-->", "").Replace("&amp;", "&", StringComparison.OrdinalIgnoreCase).Replace(@"\/", "/");
         if (Regex.IsMatch(source, "尚未登[录陆]"))
             throw new GameLoginPending(hasGameCookies == false
-                ? "论坛已登录，但没有适用于游戏站点的 Cookie。请使用浏览器登录。"
-                : "游戏站点未识别登录状态。可在「浏览器登录」中进入游戏入口后点击「登录完成，连接游戏」。");
+                ? "论坛已登录，但没有适用于游戏站点的 Cookie。请稍后重连游戏。"
+                : "游戏站点未识别登录状态，请稍后重连游戏。");
         if (!Regex.IsMatch(source, @"flashvars|TDSheepMain\.swf|\.addVariable\s*\(", RegexOptions.IgnoreCase))
             throw new InvalidDataException("游戏页面未包含启动参数，请通过浏览器登录查看游戏入口提示。");
         string Find(string name)
@@ -239,7 +240,7 @@ public sealed class ForumLogin : IDisposable
     {
         if (handedOff) throw new InvalidOperationException("当前登录会话已使用");
         var html = await Page(Home, stop);
-        if (!Regex.IsMatch(html, "<a\\b[^>]*href=[\"'][^\"']*action=logout", RegexOptions.IgnoreCase)) throw new InvalidDataException("论坛未确认登录，请检查登录状态；安全提问可使用浏览器登录");
+        if (!Regex.IsMatch(html, "<a\\b[^>]*href=[\"'][^\"']*action=logout", RegexOptions.IgnoreCase)) throw new ForumSessionExpired("论坛未确认登录，请检查登录状态；安全提问可使用浏览器登录");
         bool hasGameCookies = jar.GetCookies(GatewayConfig.Game).Count != 0;
         var gateway = GatewayConfig.Parse(await Page(GatewayConfig.Game, stop), hasGameCookies);
         var session = new RpcSession(gateway, async (bytes, method, attempt, ct) =>

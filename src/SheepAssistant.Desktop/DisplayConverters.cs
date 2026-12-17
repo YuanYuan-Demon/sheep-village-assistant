@@ -16,7 +16,7 @@ public sealed class AccountStateConverter : IMultiValueConverter
             return $"{label}  {state.Completed}/{state.Total}";
         }
         if (values[1] is IReadOnlySet<Guid> ready && ready.Contains(p.Id)) return "已登录";
-        return p.ExpectedUid.Length == 0 ? "待绑定" : "未登录";
+        return p.ExpectedUid.Length == 0 ? "待登录" : "未登录";
     }
     public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) => throw new NotSupportedException();
 }

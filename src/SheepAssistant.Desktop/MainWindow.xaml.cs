@@ -25,11 +25,9 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     readonly QueueExecutionService execution;
     readonly ListCollectionView logView;
     AccountProfile? selected;
-    PasswordLogin? pending;
-    readonly DispatcherTimer reconnectExpiry = new() { Interval = TimeSpan.FromMinutes(2) };
-    Guid pendingId;
-    string pendingUser = "";
-    LoginMethod loginMethod, pendingMethod;
+    readonly DispatcherTimer autoSave = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    bool loadingAccount, accountEdited;
+    LoginMethod loginMethod;
     string alternateInput = "";
     string? filledUsername;
     bool busy => vm.IsBusy;
@@ -47,10 +45,12 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     bool autoCheck = true;
     public MainWindow() : this(new ProfileStore()) { }
     public MainWindow(ProfileStore profileStore) : this(profileStore, ResumeForumAsync) { }
-    internal MainWindow(ProfileStore profileStore, Func<CookieContainer, CancellationToken, Task<IGameSession>> resume)
+    internal MainWindow(ProfileStore profileStore, Func<CookieContainer, CancellationToken, Task<IGameSession>> resume,
+        PasswordSignIn? signIn = null)
     {
         store = profileStore;
         this.resume = resume;
+        this.signIn = signIn ?? SignInAsync;
         vm = new MainViewModel(Run, Log);
         InitializeComponent(); DataContext = vm;
         vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(MainViewModel.IsBusy)) { UpdateState(); UpdateIdentity(); } };
@@ -63,22 +63,20 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         catch { configValid = false; Log("配置读取失败；为避免覆盖原配置，保存和执行已禁用。"); }
         if (profiles.Count == 0) profiles.Add(new AccountProfile { Name = "默认账号" });
         Accounts.ItemsSource = profiles; Accounts.SelectedIndex = 0;
+        ProfileName.TextChanged += AccountEdited;
+        Username.TextChanged += AccountEdited;
+        Password.PasswordChanged += AccountEdited;
+        autoSave.Tick += (_,_) => { if (!busy) FlushEdits(background:true); };
         TaskReorder = new LiveReorder(Tasks, node => Ancestor<DataGridRowHeader>(node) == null ? null : Ancestor<DataGridRow>(node),
             () => vm.CanEdit && CommitTasks(), (from, to) => MoveTask((TaskSpec)Tasks.Items[from], to));
         AccountReorder = new LiveReorder(Accounts, node => !busy && Ancestor<CheckBox>(node) == null ? Ancestor<ListBoxItem>(node) : null,
             () => !busy && CommitTasks(), (from, to) => { profiles.Move(from, to); TrySave(); });
         try { schedule = store.LoadSchedule(); } catch { Log("定时配置读取失败，定时运行已禁用。"); }
         timer.Tick += ScheduleTick; timer.Start();
-        reconnectExpiry.Tick += (_, _) =>
-        {
-            ClearPending();
-            Log("游戏重连已超时，请重新获取验证码登录。");
-        };
         try { autoCheck = store.LoadAutoCheck(); } catch { autoCheck = false; }
         Loaded += async (_, _) =>
         {
             if (startupHandled) return; startupHandled = true;
-            if (configValid && profiles.Any(store.HasSession)) await Busy(RestoreAtStartupAsync);
             if (autoCheck && !closeAfterStop && !closed) await CheckOnStartup();
         };
         UpdateState();
@@ -149,7 +147,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     void UpdateState()
     {
         AccountPanel.IsEnabled = vm.CanBrowse; Editor.IsEnabled = !busy && selected != null;
-        SaveButton.IsEnabled = !busy && configValid;
+        if (!configValid) SaveState.Text = "自动保存已停用";
         ScheduleButton.IsEnabled = !busy && configValid;
         ScheduleButton.Content = schedule.Enabled ? "定时 " + schedule.At.ToString("HH:mm") : "定时设置";
         StateDot.Fill = !configValid ? Brushes.IndianRed : busy ? Brushes.DarkOrange : (Brush)FindResource("Pine");
@@ -168,14 +166,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             if (closeAfterStop) _ = Dispatcher.InvokeAsync(() => { if (!closed && closeAfterStop) Close(); });
         }
     }
-    void ClearPending()
-    {
-        reconnectExpiry.Stop();
-        if (pending?.ForumAuthenticated == true) Password.Clear();
-        pending?.Dispose(); pending = null; pendingId = Guid.Empty; pendingUser = ""; CaptchaImage.Source = null; Captcha.Clear();
-        Password.IsEnabled = Remember.IsEnabled = Captcha.IsEnabled = true;
-        UpdateIdentity();
-    }
     void UpdateIdentity()
     {
         vm.UpdateReadyAccounts(sessions);
@@ -184,33 +174,42 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         IdentityBadge.Visibility = selected == null ? Visibility.Collapsed : Visibility.Visible;
         IdentityBadge.Background = ready ? (Brush)FindResource("Mint") : Brushes.WhiteSmoke;
         Identity.Foreground = (Brush)FindResource(ready ? "Pine" : "Quiet");
-        LoginButton.Content = pending?.ForumAuthenticated == true ? "重连游戏" : ready ? "重新登录" : "登录";
-        Identity.Text = selected == null ? "" : selected.ExpectedUid.Length == 0 ? "尚未绑定角色" :
-            (ready ? "已登录" : "未登录") + "  ·  UID " + selected.ExpectedUid;
+        Identity.Text = selected == null ? "" : ready ? "已登录  ·  UID " + selected.ExpectedUid :
+            store.HasSession(selected) ? "已保存登录状态  ·  执行时恢复" :
+            store.HasPassword(selected) ? "已记住密码  ·  执行时自动登录" : "填写账号密码后自动保存";
     }
     void SelectAccount(object sender, SelectionChangedEventArgs e)
     {
         if (!vm.CanBrowse || ReferenceEquals(Accounts.SelectedItem,selected)) return;
-        if (!busy && !CommitTasks()) { Log("请先修正任务参数"); Accounts.SelectedItem = selected; return; }
-        selected = Accounts.SelectedItem as AccountProfile;
+        if (!busy && selected != null && profiles.Contains(selected) && !FlushEdits())
+        { Accounts.SelectedItem = selected; return; }
+        DisplayAccount(Accounts.SelectedItem as AccountProfile);
+    }
+    void DisplayAccount(AccountProfile? profile, bool restore = true)
+    {
+        autoSave.Stop();
+        accountEdited = false;
+        SaveState.Text = "自动保存";
+        loadingAccount = true;
+        selected = profile;
         vm.SelectAccount(selected?.Id);
         RefreshLogScope();
         ProfileName.Text = selected?.Name ?? "";
         alternateInput = selected?.AlternateLogin ?? "";
-        ShowLoginMethod(selected?.Method ?? LoginMethod.Username, selected?.Username ?? "");
+        ShowLoginMethod(selected?.Method ?? LoginMethod.Username, selected?.Username ?? "", restore);
+        loadingAccount = false;
         BindTasks();
         if (vm.RunningQueue && selected != null && vm.AccountProgress.TryGetValue(selected.Id,out var state)) HighlightTask(state);
         UpdateIdentity(); UpdateState();
     }
     void ShowLoginMethod(LoginMethod method, string user, bool restore = true)
     {
-        ClearPending(); Password.Clear(); Remember.IsChecked = false; filledUsername = null;
+        Password.Clear(); Remember.IsChecked = selected?.RememberLogin ?? true; filledUsername = null;
         loginMethod = method;
         ByUsername.IsChecked = method == LoginMethod.Username;
         ByEmail.IsChecked = method == LoginMethod.Email;
         LoginLabel.Text = method == LoginMethod.Email ? "邮箱地址" : "论坛用户名";
         Username.Text = user;
-        Username.IsReadOnly = selected != null && selected.ExpectedUid.Length > 0 && selected.LoginFor(method).Length > 0;
         if (!restore || selected == null || method != selected.Method || user != selected.Username) return;
         FillRememberedPassword(selected);
     }
@@ -227,36 +226,107 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         var method = sender == ByEmail ? LoginMethod.Email : LoginMethod.Username;
         if (busy || selected == null || method == loginMethod) return;
+        if (!FlushEdits())
+        {
+            ByUsername.IsChecked = loginMethod == LoginMethod.Username;
+            ByEmail.IsChecked = loginMethod == LoginMethod.Email;
+            return;
+        }
         var user = alternateInput;
         alternateInput = Username.Text.Trim();
+        loadingAccount = true;
         ShowLoginMethod(method, user);
-        if (method != selected.Method && selected.ExpectedUid.Length > 0)
-            Log("切换登录方式后，请重新获取验证码。核对角色 UID 一致后才会保存新的登录方式。");
-        if (Username.IsReadOnly) Password.Focus(); else Username.Focus();
+        loadingAccount = false;
+        AccountEdited(sender,e);
+        Username.Focus();
     }
-    bool Apply()
+    bool Apply(bool saveLogin = true)
     {
         if (selected == null || !configValid) return false;
         var name = ProfileName.Text.Trim(); var user = Username.Text.Trim();
+        if (!saveLogin && name.Length == 0) name = selected.Name;
         if (name.Length == 0) { Log("配置名不能为空"); return false; }
-        if (selected.ExpectedUid.Length > 0)
+        if (selected.Name != name)
         {
-            var known = selected.LoginFor(loginMethod);
-            if (known.Length > 0 && known != user) { Log("已绑定的登录账号不可修改，请新增配置。"); return false; }
-            // Commit a different login identifier only after verifying the bound game UID.
-            selected.Name = name; Accounts.Items.Refresh(); return true;
+            selected.Name = name;
+            Accounts.Items.Refresh();
         }
+        if (!saveLogin || user.Length == 0) return true;
         if (selected.Username != user || selected.Method != loginMethod)
         {
-            try { store.Forget(selected.Id); store.ClearBrowser(selected.Id); } catch { Log("旧登录资料无法清除，未修改账号"); return false; }
-            sessions.Detach(selected.Id); ClearPending();
+            // A different login typed over an existing account must be verified before replacing it.
+            if (selected.Username.Length > 0 && selected.ExpectedUid.Length > 0 && selected.LoginFor(loginMethod) != user)
+            {
+                Log("账号已改动，请点「登录」核对角色，或点「+」新建配置。");
+                return false;
+            }
+            if (selected.Method != loginMethod) selected.AlternateLogin = selected.Username;
+            selected.Method = loginMethod;
+            selected.Username = user;
         }
-        selected.Name = name; selected.Method = loginMethod; selected.Username = user; Accounts.Items.Refresh(); return true;
+        selected.RememberLogin = Remember.IsChecked == true;
+        return SavePassword(selected);
     }
-    void ApplyProfile(object s, RoutedEventArgs e) { if (Apply()) TrySave(); }
+    bool SavePassword(AccountProfile profile)
+    {
+        if (Remember.IsChecked != true || Password.Password.Length == 0) return true;
+        try
+        {
+            store.Remember(profile, Password.Password);
+            filledUsername = profile.Username;
+            return true;
+        }
+        catch { Log("无法加密保存密码，请检查本机配置。"); return false; }
+    }
+    void AccountEdited(object sender, RoutedEventArgs e)
+    {
+        if (loadingAccount || busy || closed || !configValid || selected == null) return;
+        accountEdited = true;
+        QueueSave();
+    }
+    void AccountEnabledChanged(object sender, RoutedEventArgs e) => QueueSave();
+    void QueueSave()
+    {
+        if (closed || !configValid) return;
+        SaveState.Text = "待保存";
+        autoSave.Stop();
+        autoSave.Start();
+    }
+    bool FlushEdits(bool background = false)
+    {
+        if (!autoSave.IsEnabled && !accountEdited && CurrentEditor?.IsDirty != true) return true;
+        autoSave.Stop();
+        if (!configValid || selected == null) return false;
+        var user = Username.Text.Trim();
+        // Unverified input for a different account must not replace this role's saved login.
+        bool switching = selected.ExpectedUid.Length > 0 && selected.Username.Length > 0 &&
+            user.Length > 0 && (selected.Username != user || selected.Method != loginMethod);
+        bool missingName = accountEdited && ProfileName.Text.Trim().Length == 0;
+        if (accountEdited && !missingName && !Apply(saveLogin:!switching))
+        {
+            SaveState.Text = "保存失败";
+            return false;
+        }
+        // An unfinished field keeps its last valid value on disk. Do not steal focus during typing.
+        bool valid = CommitTasks(focusError:!background);
+        if (!WriteProfiles())
+        {
+            SaveState.Text = "保存失败";
+            return false;
+        }
+        accountEdited = missingName;
+        SaveState.Text = missingName ? "请填写配置名" : !valid ? "请修正任务参数" :
+            switching ? "请验证新账号" : "已自动保存";
+        UpdateIdentity();
+        return valid && !missingName;
+    }
     bool TrySave(bool forRun = false)
     {
         if (!configValid || !CommitTasks()) { Log("配置或任务参数无效，未保存"); return false; }
+        return WriteProfiles(forRun);
+    }
+    bool WriteProfiles(bool forRun = false)
+    {
         try
         {
             // The runner validates each account separately before it can issue requests.
@@ -266,17 +336,22 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         }
         catch (Exception e) { Error(e); return false; }
     }
-    void SaveClick(object s, RoutedEventArgs e) { if (Apply() && TrySave()) Log("配置已保存"); }
     void AddAccount(object s, RoutedEventArgs e)
     {
-        if (!configValid || !CommitTasks()) return;
+        if (!configValid || !FlushEdits()) return;
         var p = new AccountProfile { Name = "账号 " + (profiles.Count + 1) }; profiles.Add(p); Accounts.SelectedItem = p; TrySave();
     }
     void RemoveAccount(object s, RoutedEventArgs e)
     {
         if (!configValid || selected == null || !CommitTasks() || Confirm("删除该配置、会话和已保存的密码？", "确认") != MessageBoxResult.Yes) return;
         var p = selected;
-        try { store.Forget(p.Id); store.ClearBrowser(p.Id); sessions.Detach(p.Id); profiles.Remove(p); Accounts.SelectedIndex = profiles.Count > 0 ? 0 : -1; TrySave(); } catch (Exception ex) { Error(ex); }
+        try
+        {
+            store.Forget(p.Id); store.ClearBrowser(p.Id); sessions.Detach(p.Id); profiles.Remove(p);
+            if (profiles.Count == 0) profiles.Add(new AccountProfile { Name = "默认账号" });
+            Accounts.SelectedIndex = 0; TrySave();
+        }
+        catch (Exception ex) { Error(ex); }
     }
     void MoveAccount(int delta)
     {
@@ -313,163 +388,114 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             OpenEditor(t,null);
         }
     }
-    async void PrepareLogin(object s, RoutedEventArgs e)
+    static BitmapImage DecodeCaptcha(byte[] bytes)
     {
-        var user = Username.Text.Trim();
-        if (user.Length == 0) { Log("请填写" + LoginLabel.Text); Username.Focus(); return; }
-        if (loginMethod == LoginMethod.Email && (!System.Net.Mail.MailAddress.TryCreate(user, out var email) || email.Address != user))
-        { Log("请输入完整的邮箱地址"); Username.Focus(); return; }
-        if (!Apply() || selected == null || !TrySave()) return;
-        var p = selected; ClearPending();
-        await Busy(async ct =>
-        {
-            var form = new PasswordLogin(new System.Windows.Interop.WindowInteropHelper(this).Handle, store.PasswordLoginFolder(p.Id), Log);
-            try
-            {
-                var bytes = await form.PrepareAsync(ct); ct.ThrowIfCancellationRequested();
-                if (bytes.Length > 0)
-                {
-                    var image = new BitmapImage(); image.BeginInit(); image.CacheOption = BitmapCacheOption.OnLoad;
-                    using var stream = new MemoryStream(bytes); image.StreamSource = stream; image.EndInit(); image.Freeze(); CaptchaImage.Source = image;
-                }
-                pending = form; pendingId = p.Id; pendingUser = user; pendingMethod = loginMethod;
-                Log((form.UsingBrowser ? "独立浏览器登录表单已就绪" : "未安装 WebView2，使用 HTTP 表单") +
-                    (form.NeedsCode ? "，请输入图中的验证码。" : "，本次无需验证码。"));
-            }
-            catch { form.Dispose(); throw; }
-        });
-        if (pending == null) return;
-        if (Remember.IsChecked == true && Password.Password.Length == 0 && p.Method == loginMethod && p.Username == user)
-            FillRememberedPassword(p);
-        if (Password.Password.Length == 0) Password.Focus();
-        else if (pending.NeedsCode) Captcha.Focus();
-        else LoginButton.Focus();
+        var image = new BitmapImage(); image.BeginInit(); image.CacheOption = BitmapCacheOption.OnLoad;
+        using var stream = new MemoryStream(bytes); image.StreamSource = stream; image.EndInit(); image.Freeze();
+        return image;
     }
-    void CaptchaKeyDown(object sender, KeyEventArgs e)
+    internal async Task CompleteLoginAsync(IGameSession session, CancellationToken ct,
+        (LoginMethod Method, string User, string? PasswordToSave, CookieContainer Cookies)? login = null)
     {
-        if (e.Key != Key.Enter || e.IsRepeat || busy) return;
-        e.Handled = true;
-        Login(sender,e);
-    }
-    async Task<bool> BindVerifiedAsync(AccountProfile p, IGameSession session, CancellationToken ct,
-        (LoginMethod Method, string User)? login = null)
-    {
+        var source = selected ?? throw new InvalidOperationException("请选择账号配置");
         var (uid, name) = await sessions.IdentifyAsync(session, ct);
-        if (p.ExpectedUid.Length > 0 && uid != p.ExpectedUid) throw new InvalidDataException("角色 UID 与配置不符，登录未切换");
-        var existing = profiles.FirstOrDefault(x => x.Id != p.Id && x.ExpectedUid == uid);
-        if (existing != null)
-            throw new InvalidDataException($"游戏角色 UID {uid} 已绑定本机配置「{existing.Name}」。如要登录此角色，请切换到该配置。如要绑定其他角色，请核对论坛登录账号。");
-        if (p.ExpectedUid.Length == 0 && Confirm($"确认绑定角色 {name}（UID {uid}）？", "核对角色") != MessageBoxResult.Yes) return false;
         ct.ThrowIfCancellationRequested();
-        var previous = (p.ExpectedUid, p.Username, p.Method, p.AlternateLogin);
+        var existing = profiles.FirstOrDefault(x => x.ExpectedUid == uid);
+        var added = existing == null && source.ExpectedUid.Length != 0;
+        var p = existing ?? (added ? new AccountProfile { Enabled = !schedule.Enabled } : source);
+        var previous = (p.ExpectedUid, p.Name, p.Username, p.Method, p.AlternateLogin, p.RememberLogin);
+        if (added || (existing == null && p.Name == "默认账号"))
+            p.Name = string.IsNullOrWhiteSpace(name) ? "UID " + uid : name;
         p.ExpectedUid = uid;
         if (login is { } verified)
         {
-            if (p.Method != verified.Method) p.AlternateLogin = p.Username;
+            if (existing == null) p.AlternateLogin = "";
+            else if (p.Method != verified.Method) p.AlternateLogin = p.Username;
             p.Method = verified.Method;
             p.Username = verified.User;
+            p.RememberLogin = verified.PasswordToSave != null;
         }
+        if (added) profiles.Add(p);
         if (!TrySave())
         {
-            (p.ExpectedUid, p.Username, p.Method, p.AlternateLogin) = previous;
-            throw new InvalidOperationException("无法保存 UID，未建立会话");
+            if (added) profiles.Remove(p);
+            (p.ExpectedUid, p.Name, p.Username, p.Method, p.AlternateLogin, p.RememberLogin) = previous;
+            throw new InvalidOperationException("无法保存角色配置，未切换登录");
         }
         sessions.Attach(p, session, uid); loggedOut.Remove(p.Id);
-        alternateInput = p.AlternateLogin;
-        if (login == null) ShowLoginMethod(p.Method, p.Username, restore:false);
-        else Username.IsReadOnly = true;
-        LogAccount(p,"登录成功 · " + name + " · UID " + uid); return true;
+        // Busy disables user selection events. Update the list, editor and log scope together.
+        Accounts.Items.Refresh();
+        Accounts.SelectedItem = p;
+        DisplayAccount(p, restore:false);
+        Accounts.ScrollIntoView(p);
+        var action = existing == null ? "，已创建角色配置" : p == source ? "" : "，已切换到已有配置";
+        LogAccount(p, $"登录成功{action} · {name} · UID {uid}");
+        if (added && !p.Enabled) LogAccount(p, "定时任务已开启，新账号暂未勾选。");
+        if (login is not { } credentials) return;
+        Remember.IsChecked = credentials.PasswordToSave != null;
+        try
+        {
+            if (credentials.PasswordToSave is { } password)
+            {
+                store.Remember(p, password);
+                filledUsername = p.Username;
+                Password.Password = password;
+                store.SaveSession(p, credentials.Cookies);
+                LogAccount(p, "已加密保存登录状态，下次登录或执行时可直接复用。");
+            }
+            else store.Forget(p.Id);
+        }
+        catch { LogAccount(p, "登录成功，但密码或登录状态未能保存或清除。"); }
     }
     async void BrowserLoginClick(object s, RoutedEventArgs e)
     {
-        if (busy || !Apply() || selected == null || !TrySave()) return;
-        var p = selected; ClearPending(); Password.Clear();
+        if (busy || !FlushEdits() || !Apply(saveLogin:false) || selected == null || !TrySave()) return;
+        var p = selected; Password.Clear();
         await Busy(async ct =>
         {
             var dialog = new BrowserLoginWindow(store.BrowserFolder(p.Id)) { Owner = this };
             using var cancel = ct.Register(() => Dispatcher.BeginInvoke(new Action(() => { if (dialog.IsVisible) dialog.Close(); })));
             if (dialog.ShowDialog() != true || dialog.Session is not IGameSession session) return;
-            bool attached = false;
-            try { attached = await BindVerifiedAsync(p,session,ct); }
-            finally { if (!attached) session.Dispose(); }
+            try { await CompleteLoginAsync(session,ct); }
+            catch { session.Dispose(); throw; }
+            if (selected is { RememberLogin: true } target && dialog.SessionCookies is { } cookies)
+            {
+                try { store.SaveSession(target,cookies); }
+                catch { LogAccount(target,"本次已登录，但未能保存登录状态。"); }
+            }
         });
     }
     void ClearBrowserClick(object s, RoutedEventArgs e)
     {
         if (busy || selected == null || Confirm("清除此账号的专属浏览器资料及当前会话？下次需重新登录。", "清除浏览器登录") != MessageBoxResult.Yes) return;
-        sessions.Detach(selected.Id); loggedOut.Add(selected.Id); ClearPending(); UpdateIdentity();
+        sessions.Detach(selected.Id); loggedOut.Add(selected.Id); UpdateIdentity();
         try { store.ForgetSession(selected.Id); store.ClearBrowser(selected.Id); Log("专属浏览器资料及自动恢复的登录状态已清除"); }
         catch { Log("浏览器资料尚未释放，请关闭助手后重试清除"); }
-    }
-    async void Login(object s, RoutedEventArgs e)
-    {
-        if (busy || selected == null || pending == null || pendingId != selected.Id || pendingMethod != loginMethod || pendingUser != Username.Text.Trim())
-        { Log("请先为当前账号获取验证码"); return; }
-        if (!pending.ForumAuthenticated && Password.Password.Length == 0) { Log("请填写密码"); Password.Focus(); return; }
-        if (pending.NeedsCode && string.IsNullOrWhiteSpace(Captcha.Text)) { Log("请输入验证码"); Captcha.Focus(); return; }
-        var p = selected; var form = pending; pending = null;
-        var user = pendingUser; var method = pendingMethod;
-        var password = Password.Password; var code = Captcha.Text; bool remember = Remember.IsChecked == true;
-        Password.Clear(); ClearPending();
-        await Busy(async ct =>
-        {
-            IGameSession? session = null;
-            try
-            {
-                session = form.ForumAuthenticated
-                    ? await form.ReconnectAsync(ct)
-                    : await form.LoginAsync(user, password, code, ct, method, remember);
-                if (!await BindVerifiedAsync(p,session,ct,(method,user))) return;
-                session = null;
-                try
-                {
-                    if (remember)
-                    {
-                        store.Remember(p, password);
-                        store.SaveSession(p, form.SessionCookies);
-                        Log("已加密保存登录状态，下次启动将自动核对角色。");
-                    }
-                    else store.Forget(p.Id);
-                }
-                catch { Log("登录成功，但密码或登录状态未能保存或清除。"); }
-            }
-            catch (Exception ex) when (form.ForumAuthenticated && !ct.IsCancellationRequested && ex is GameLoginPending or ReadFailure)
-            {
-                pending = form; pendingId = p.Id; pendingUser = user; pendingMethod = method;
-                if (remember) Password.Password = password;
-                Password.IsEnabled = Remember.IsEnabled = Captcha.IsEnabled = false;
-                reconnectExpiry.Start();
-                Log(ex.Message);
-                Log("2 分钟内可点「重连游戏」，无需重新输入密码和验证码。切换账号将结束本次重连。");
-            }
-            finally
-            {
-                session?.Dispose();
-                if (pending != form) form.Dispose();
-            }
-        });
     }
     void Logout(object s, RoutedEventArgs e)
     {
         if (selected == null) return;
-        sessions.Detach(selected.Id); loggedOut.Add(selected.Id); ClearPending(); Password.Clear(); UpdateIdentity();
+        sessions.Detach(selected.Id); loggedOut.Add(selected.Id); Password.Clear(); UpdateIdentity();
         try { store.ForgetSession(selected.Id); Log("已退出登录并清除自动恢复状态，已记住的密码仍保留。"); }
         catch { Log("已退出当前会话，但本机登录状态清除失败，请检查存储权限。"); }
     }
     void UsernameChanged(object s, TextChangedEventArgs e)
     {
-        if (pending != null && Username.Text.Trim() != pendingUser) ClearPending();
-        if (filledUsername != null && Username.Text.Trim() != filledUsername) { filledUsername = null; Password.Clear(); Remember.IsChecked = false; }
+        if (filledUsername != null && Username.Text.Trim() != filledUsername) { filledUsername = null; Password.Clear(); }
     }
     void RememberClick(object s,RoutedEventArgs e)
     {
-        if (Remember.IsChecked == true || selected == null) return;
-        try { store.Forget(selected.Id); Log("已取消记住密码并删除本机密码和登录状态"); }
+        AccountEdited(s,e);
+        if (selected == null || selected.Method != loginMethod ||
+            selected.Username != Username.Text.Trim()) return;
+        selected.RememberLogin = Remember.IsChecked == true;
+        if (selected.RememberLogin) return;
+        try { store.Forget(selected.Id); UpdateIdentity(); Log("已取消记住密码并删除本机密码和登录状态"); }
         catch (Exception ex) { Error(ex); }
     }
     void ImportLegacyClick(object s,RoutedEventArgs e)
     {
-        if (busy || selected == null || selected.ExpectedUid.Length > 0) { Log("请选择尚未绑定 UID 的账号配置"); return; }
+        if (busy || selected == null) return;
         if (!File.Exists(ProfileStore.LegacyFile)) { Log("未找到旧版 forum.bin"); return; }
         if (Confirm("读取当前 Windows 用户的旧版加密凭据并填入登录框？不会自动登录或删除旧文件。","导入旧版凭据") != MessageBoxResult.Yes) return;
         try
@@ -477,102 +503,28 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             var (user,password) = ProfileStore.ReadLegacy(ProfileStore.LegacyFile);
             alternateInput = ""; ShowLoginMethod(LoginFields.Infer(user), user, restore:false);
             Password.Password = password; filledUsername = user;
-            Remember.IsChecked = false; ClearPending(); Log("旧版凭据已填入，请获取验证码并核对角色");
+            Remember.IsChecked = false; Log("旧版凭据已填入，执行时将自动登录。");
         }
         catch { Log("无法读取旧版凭据，请手动输入"); }
     }
     void ForgetPassword(object s, RoutedEventArgs e)
     {
         if (selected == null) return;
-        try { store.Forget(selected.Id); Password.Clear(); Remember.IsChecked = false; Log("已清除该账号的本机密码和登录状态"); } catch (Exception ex) { Error(ex); }
-    }
-    internal async Task RestoreAtStartupAsync(CancellationToken ct)
-    {
-        foreach (var p in profiles.Where(store.HasSession))
-        {
-            ct.ThrowIfCancellationRequested();
-            LogAccount(p,"正在恢复登录状态…");
-            try
-            {
-                if (!await ResumeSavedAsync(p, ct)) LogAccount(p,"登录状态已失效，请手动登录。");
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-            catch (SessionIdentityMismatch) { LogAccount(p,"角色 UID 不符，已阻止恢复。"); }
-            catch (ReadFailure) { LogAccount(p,"暂时无法连接，可稍后恢复已保存账号。"); }
-            catch { LogAccount(p,"登录状态未通过验证，请重新登录。"); }
-        }
+        try { store.Forget(selected.Id); Password.Clear(); Remember.IsChecked = selected.RememberLogin = false; UpdateIdentity(); Log("已清除该账号的本机密码和登录状态"); } catch (Exception ex) { Error(ex); }
     }
     static async Task<IGameSession> ResumeForumAsync(CookieContainer jar, CancellationToken ct)
     {
         using var login = new ForumLogin(jar);
         return await login.ResumeAsync(ct);
     }
-    async Task<bool> ResumeSavedAsync(AccountProfile p, CancellationToken ct)
-    {
-        var jar = store.RestoreSession(p, out var until);
-        if (jar == null) return false;
-        IGameSession? session = null;
-        try
-        {
-            // Only reuse the existing forum session. Never submit a password at startup.
-            session = await resume(jar, ct);
-            var (uid, _) = await sessions.IdentifyAsync(session, ct);
-            ct.ThrowIfCancellationRequested();
-            if (uid != p.ExpectedUid)
-            {
-                store.ForgetSession(p.Id);
-                throw new SessionIdentityMismatch("角色 UID 不符，停止恢复");
-            }
-            sessions.Attach(p, session, uid); session = null;
-            loggedOut.Remove(p.Id);
-            UpdateIdentity();
-            LogAccount(p,"已恢复登录，角色核对通过。");
-            try { store.SaveSession(p, jar, until); }
-            catch { LogAccount(p,"登录状态已恢复，但未能更新本机副本。"); }
-            return true;
-        }
-        catch (Exception e) when (e is InvalidDataException or GameLoginPending) { return false; }
-        finally { session?.Dispose(); }
-    }
-    Task RestoreAccountsAsync(CancellationToken ct) => RestoreAccountsAsync(profiles, ct, false);
-    async Task RestoreAccountsAsync(IEnumerable<AccountProfile> plan, CancellationToken ct, bool scheduled)
-    {
-        foreach (var p in plan.Where(p => p.Enabled && p.Tasks.Any(t => t.Enabled)))
-        {
-            ct.ThrowIfCancellationRequested();
-            if (scheduled && loggedOut.Contains(p.Id)) throw new InvalidOperationException(p.Name + " 已手动退出，请先登录");
-            if (sessions.IsReady(p.Id, p.ExpectedUid))
-            {
-                try { await sessions.SwitchAsync(p, ct); continue; }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                catch (SessionVerificationFailure) { LogAccount(p,"会话未通过验证，尝试重新登录"); }
-            }
-            if (p.ExpectedUid.Length == 0) throw new InvalidOperationException(p.Name + " 尚未绑定 UID，请手动登录");
-            if (await ResumeSavedAsync(p, ct)) continue;
-            var password = store.Restore(p);
-            if (string.IsNullOrEmpty(password)) throw new InvalidOperationException(p.Name + " 未保存密码，请手动登录");
-            var cookies = new CookieContainer(300, 100, 8192);
-            using var form = new ForumLogin(cookies);
-            var challenge = await form.PrepareAsync(ct);
-            if (challenge.Length != 0) throw new InvalidOperationException(p.Name + " 需要验证码，请手动登录");
-            IGameSession? session = null;
-            try
-            {
-                session = await form.LoginAsync(p.Username, password, "", ct, p.Method, remember:true);
-                var (uid, _) = await sessions.IdentifyAsync(session, ct);
-                if (uid != p.ExpectedUid) throw new InvalidOperationException(p.Name + " UID 不符，停止恢复");
-                sessions.Attach(p, session, uid); loggedOut.Remove(p.Id); session = null; LogAccount(p,"会话已恢复");
-                try { store.SaveSession(p, cookies); }
-                catch { LogAccount(p,"登录成功，但登录状态未能保存。"); }
-            }
-            finally { session?.Dispose(); }
-        }
-    }
     async void RestoreAccountsClick(object s, RoutedEventArgs e)
     {
         if (!Apply() || !TrySave()) return;
-        if (Confirm("恢复所有勾选且有任务的账号。优先核对已保存的登录状态，失效时尝试已保存的密码。需要验证码时停止。", "恢复会话") != MessageBoxResult.Yes) return;
-        await Busy(RestoreAccountsAsync);
+        await Busy(async ct =>
+        {
+            foreach (var p in profiles.Where(p => p.Enabled && p.Tasks.Any(t => t.Enabled)))
+                await EnsureLoginAsync(p, ct, false);
+        });
     }
     void HistoryClick(object s, RoutedEventArgs e)
     {
@@ -635,7 +587,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     }
     async void ScheduleTick(object? s, EventArgs e)
     {
-        if (closed || closeAfterStop || busy || modalDepth != 0 || !configValid || pending != null || !IsLoaded || !IsEnabled || schedule.DueDay(DateTime.Now) is not DateOnly day) return;
+        if (closed || closeAfterStop || busy || autoSave.IsEnabled || modalDepth != 0 || !configValid || !IsLoaded || !IsEnabled || schedule.DueDay(DateTime.Now) is not DateOnly day) return;
         if (consideredDay == day) return;
         // Do not start unattended work while a dialog is open or another window is active.
         if (Application.Current.Windows.OfType<Window>().Any(w => w != this && w.IsVisible)) return;
@@ -672,6 +624,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     }
     internal async Task RunPlan(bool execute, bool demo, IEnumerable<AccountProfile> source, bool scheduled)
     {
+        // Selection can change while accounts run. A one-time password belongs only to the starting profile.
+        (Guid Id, string Password) temporary = !demo && !scheduled && selected is { RememberLogin: false } profile &&
+            profile.Username == Username.Text.Trim() && profile.Method == loginMethod
+            ? (profile.Id, Password.Password) : (Guid.Empty, "");
         var snapshot = source.Select(p => p with { Tasks = p.Tasks.Select(t => t with { Options = t.Options with { } }).ToList() }).ToArray();
         var started = DateTimeOffset.Now; var mode = demo ? "离线模拟" : scheduled ? "每日定时" : execute ? "联网执行" : "联网预览";
         await Busy(async ct =>
@@ -681,7 +637,9 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             {
                 Log(mode + (demo ? "（不连接服务器，状态每轮重置）" : execute ? "" : "（不发送写请求）"));
                 await execution.RunAsync(snapshot,execute,demo,LogAccount,ReportAccount,ct,
-                    scheduled && schedule.RestoreSavedAccounts ? (p,token) => RestoreAccountsAsync([p],token,true) : null);
+                    !scheduled || schedule.RestoreSavedAccounts
+                        ? (p,token) => EnsureLoginAsync(p,token,scheduled,p.Id == temporary.Id ? temporary.Password : null)
+                        : null);
                 ct.ThrowIfCancellationRequested(); Log("队列完成"); outcome = "成功";
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { outcome = "停止"; Error(new OperationCanceledException(ct)); }
@@ -752,12 +710,12 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             vm.Cancel();
             return;
         }
-        if (configValid && !TrySave() && Confirm("配置未保存，仍然退出？", "确认") != MessageBoxResult.Yes)
+        if (configValid && (!FlushEdits() || !TrySave()) && Confirm("配置未保存，仍然退出？", "确认") != MessageBoxResult.Yes)
         {
             e.Cancel = true;
             closeAfterStop = false;
             return;
         }
-        closed = true; lifetime.Cancel(); timer.Stop(); ClearPending(); sessions.Dispose();
+        closed = true; lifetime.Cancel(); timer.Stop(); autoSave.Stop(); sessions.Dispose();
     }
 }

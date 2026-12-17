@@ -51,6 +51,7 @@ public sealed record AccountProfile
     public override int GetHashCode() => Id.GetHashCode();
     public string Name { get; set; } = "新账号";
     public string Username { get; set; } = "";
+    public bool RememberLogin { get; set; } = true;
     LoginMethod? method;
     public LoginMethod Method { get => method ?? LoginFields.Infer(Username); set => method = value; }
     public string AlternateLogin { get; set; } = "";
@@ -275,7 +276,7 @@ public sealed class AccountSessions : IDisposable
         if (uid.Length == 0) throw new InvalidDataException("无法核对游戏 UID");
         return (uid, SafeName(row.Get("name")));
     }
-    // A new profile may only bind a UID after explicit user confirmation.
+    // Only attach a session to the profile matching its verified game UID.
     public void Attach(AccountProfile profile, IGameSession session, string verifiedUid)
     {
         if (verifiedUid.Length == 0 || profile.ExpectedUid != verifiedUid) throw new InvalidDataException("账号 UID 不符");

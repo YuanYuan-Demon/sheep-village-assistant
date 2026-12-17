@@ -18,6 +18,7 @@ public sealed class BrowserLoginWindow : WorkspaceDialog
     readonly string folder;
     bool closed, connecting;
     public IGameSession? Session { get; private set; }
+    public System.Net.CookieContainer? SessionCookies { get; private set; }
     public BrowserLoginWindow(string profileFolder)
     {
         folder = profileFolder;
@@ -30,7 +31,7 @@ public sealed class BrowserLoginWindow : WorkspaceDialog
         status.Style = (Style)FindResource("Caption");
         var description = new TextBlock
         {
-            Text = "在论坛页面手动登录，包括验证码或安全提问。仅使用此账号专属浏览器资料，登录后点击连接游戏。论坛 Cookie 可能由浏览器保留，可在助手内清除。",
+            Text = "在独立的临时窗口登录论坛，完成验证码或安全提问后点击连接游戏。助手将按角色自动切换或创建配置。",
             TextWrapping = TextWrapping.Wrap
         };
         var cancel = new Button { Content = "取消", Style = (Style)FindResource("Action"), IsCancel = true };
@@ -64,9 +65,14 @@ public sealed class BrowserLoginWindow : WorkspaceDialog
         {
             var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: folder);
             if (closed) return;
-            await browser.EnsureCoreWebView2Async(environment);
+            // The role is unknown until we connect. Never persist a different role's cookies here.
+            var options = environment.CreateCoreWebView2ControllerOptions();
+            options.IsInPrivateModeEnabled = true;
+            await browser.EnsureCoreWebView2Async(environment, options);
             if (closed) return;
             var core = browser.CoreWebView2;
+            if (!core.Profile.IsInPrivateModeEnabled) throw new InvalidOperationException("无法创建独立的登录会话");
+            core.CookieManager.DeleteAllCookies();
             core.Settings.IsPasswordAutosaveEnabled = false;
             core.Settings.IsGeneralAutofillEnabled = false;
             core.Settings.AreDevToolsEnabled = false;
@@ -97,6 +103,7 @@ public sealed class BrowserLoginWindow : WorkspaceDialog
             var connection = await BrowserConnection.ConnectAsync(browser.CoreWebView2,lifetime.Token,message => status.Text = message);
             session = connection.Session;
             lifetime.Token.ThrowIfCancellationRequested();
+            SessionCookies = connection.Cookies;
             Session = session; session = null; DialogResult = true;
         }
         catch (OperationCanceledException) { }

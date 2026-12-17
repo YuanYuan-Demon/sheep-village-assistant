@@ -14,8 +14,8 @@
   </UserControl.Resources>
   <DockPanel>
     <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
-      <Button x:Name="Save" Style="{StaticResource Primary}" DockPanel.Dock="Right" Width="74" Content="保存" Click="SaveClick"/>
-      <Button x:Name="Cancel" Style="{StaticResource Flat}" DockPanel.Dock="Right" Width="62" Content="取消" Click="CancelClick" Margin="0,0,6,0"/>
+      <Button x:Name="Cancel" Style="{StaticResource Flat}" DockPanel.Dock="Right" Width="92" Content="撤销更改" Click="CancelClick"
+              ToolTip="撤销当前任务最近一次修改（Esc）"/>
       <TextBlock x:Name="Hint" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,6,0"/>
     </DockPanel>
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">

@@ -7,16 +7,28 @@ namespace SheepAssistant.Desktop;
 internal static class BrowserConnection
 {
     public static Task<(IGameSession Session, CookieContainer Cookies)> ConnectAsync(
-        CoreWebView2 web, CancellationToken stop, Action<string>? log) =>
-        WaitForGameAsync(async ct =>
+        CoreWebView2 web, CancellationToken stop, Action<string>? log, Action<CookieContainer>? snapshotReady = null)
+    {
+        bool openedGame = false;
+        return WaitForGameAsync(async ct =>
         {
             // A game-domain cookie can exist before the forum finishes signing in.
             // Re-read the isolated browser each time and never reuse a rejected jar.
             var snapshot = await web.CookieManager.GetCookiesAsync("").WaitAsync(ct);
             var cookies = BrowserCookies.Import(snapshot.Select(c => c.ToSystemNetCookie()));
+            snapshotReady?.Invoke(cookies);
             using var login = new ForumLogin(cookies);
-            return (await login.ResumeAsync(ct), cookies);
+            try { return (await login.ResumeAsync(ct), cookies); }
+            catch (GameLoginPending) when (!openedGame && snapshotReady != null)
+            {
+                // Let the site's own entry page run in the same hidden session as the forum.
+                openedGame = true;
+                log?.Invoke("论坛已登录，正在后台打开游戏入口…");
+                web.Navigate(GatewayConfig.Game.AbsoluteUri);
+                throw;
+            }
         }, stop, log);
+    }
 
     internal static async Task<(IGameSession Session, CookieContainer Cookies)> WaitForGameAsync(
         Func<CancellationToken, Task<(IGameSession Session, CookieContainer Cookies)>> readSession,

@@ -11,9 +11,11 @@ namespace SheepAssistant.Desktop;
 public partial class TaskEditor : UserControl
 {
     internal TaskSpec Original { get; }
+    internal TaskSpec? Previous { get; set; }
     string defaultName = "";
     internal bool IsDirty { get; set; }
     public event Action<bool>? Finished;
+    internal event Action? Edited;
     internal event Action<TaskEditor>? MineFriendsRequested;
     internal bool CanPickMineFriends { set => PickMineFriends.IsEnabled = value; }
 
@@ -36,10 +38,16 @@ public partial class TaskEditor : UserControl
         MineMode.SelectedIndex = o.MineWhitelistOnly ? 1 : 0;
         MineFriendUids.Text = o.MineFriendUids ?? "";
         if (task.Kind == TaskKind.MineHelp) UpdateMineHint();
-        AddHandler(TextBox.TextChangedEvent, new TextChangedEventHandler((_, _) => IsDirty = true));
-        Kind.SelectionChanged += (_, _) => IsDirty = true;
-        Strategy.SelectionChanged += (_, _) => IsDirty = true;
-        MineMode.SelectionChanged += (_, _) => { IsDirty = true; UpdateMineHint(); };
+        AddHandler(TextBox.TextChangedEvent, new TextChangedEventHandler((_, _) => Changed()));
+        Kind.SelectionChanged += (_, _) => Changed();
+        Strategy.SelectionChanged += (_, _) => Changed();
+        MineMode.SelectionChanged += (_, _) => { Changed(); UpdateMineHint(); };
+    }
+
+    void Changed()
+    {
+        IsDirty = true;
+        Edited?.Invoke();
     }
 
     void FitSettings(object sender, SizeChangedEventArgs e)
@@ -62,6 +70,11 @@ public partial class TaskEditor : UserControl
         Wolves.Visibility = kind == TaskKind.Wolves ? Visibility.Visible : Visibility.Collapsed;
         Visits.Visibility = kind == TaskKind.VisitRewards ? Visibility.Visible : Visibility.Collapsed;
         MineSettings.Visibility = kind == TaskKind.MineHelp ? Visibility.Visible : Visibility.Collapsed;
+        ShowHint(kind);
+    }
+
+    void ShowHint(TaskKind kind)
+    {
         Hint.Foreground = (Brush)FindResource("Quiet");
         Hint.Text = kind switch
         {
@@ -93,7 +106,7 @@ public partial class TaskEditor : UserControl
         if (field is TextBox text) text.SelectAll();
     }
 
-    public bool TryRead(out TaskSpec result)
+    public bool TryRead(out TaskSpec result, bool focusError = true)
     {
         result = Original;
         long Number(TextBox field, string label, long max = long.MaxValue)
@@ -101,8 +114,7 @@ public partial class TaskEditor : UserControl
             if (long.TryParse(field.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n <= max) return n;
             Hint.Foreground = Brushes.IndianRed;
             Hint.Text = label + "请输入非负整数，最大值为 " + max;
-            field.Focus();
-            field.SelectAll();
+            if (focusError) { field.Focus(); field.SelectAll(); }
             throw new FormatException();
         }
         try
@@ -132,18 +144,18 @@ public partial class TaskEditor : UserControl
                 {
                     Hint.Foreground = Brushes.IndianRed;
                     Hint.Text = ex.Message;
-                    MineFriendUids.Focus();
+                    if (focusError) MineFriendUids.Focus();
                     return false;
                 }
             }
             var name = TaskName.Text.Trim();
+            ShowHint(kind);
             result = Original with { Name = name == defaultName ? "" : name, Kind = kind, Options = options };
             return true;
         }
         catch (FormatException) { return false; }
     }
 
-    void SaveClick(object sender, RoutedEventArgs e) => Finished?.Invoke(true);
     void CancelClick(object sender, RoutedEventArgs e) => Finished?.Invoke(false);
     void EditKeyDown(object sender, KeyEventArgs e)
     {

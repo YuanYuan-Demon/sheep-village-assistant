@@ -7,7 +7,7 @@ using SheepAssistant.Core;
 namespace SheepAssistant.Desktop;
 
 // The forum completes game sign-in in the browser after its AJAX form returns.
-// Keep this interactive login separate from the account's persistent browser window.
+// Keep this interactive login separate from the manual browser window.
 public sealed class PasswordLogin(IntPtr owner, string folder, Action<string>? log = null) : IDisposable
 {
     const string LoginPage = "https://www.tdsheepvillage.com/member.php?mod=logging&action=login";
@@ -19,7 +19,7 @@ public sealed class PasswordLogin(IntPtr owner, string folder, Action<string>? l
     public bool ForumAuthenticated { get; private set; }
     public CookieContainer SessionCookies { get; private set; } = new(300, 100, 8192);
 
-    public async Task<byte[]> PrepareAsync(CancellationToken stop)
+    async Task<CoreWebView2?> OpenAsync(CancellationToken stop)
     {
         if (direct != null || controller != null) throw new InvalidOperationException("请重新获取验证码");
         try
@@ -32,11 +32,7 @@ public sealed class PasswordLogin(IntPtr owner, string folder, Action<string>? l
         }
         catch (WebView2RuntimeNotFoundException)
         {
-            direct = new ForumLogin(SessionCookies);
-            var bytes = await direct.PrepareAsync(stop);
-            NeedsCode = bytes.Length != 0;
-            ready = true;
-            return bytes;
+            return null;
         }
 
         stop.ThrowIfCancellationRequested();
@@ -56,6 +52,33 @@ public sealed class PasswordLogin(IntPtr owner, string folder, Action<string>? l
         {
             if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri) || !BrowserCookies.IsAllowedPage(uri)) e.Cancel = true;
         };
+        return web;
+    }
+
+    internal async Task<IGameSession> ResumeGameAsync(CookieContainer saved, CancellationToken stop)
+    {
+        var web = await OpenAsync(stop) ?? throw new GameLoginPending("请安装 WebView2 以完成游戏同步。");
+        foreach (Cookie cookie in saved.GetAllCookies())
+            web.CookieManager.AddOrUpdateCookie(web.CookieManager.CreateCookieWithSystemNetCookie(cookie));
+        web.Navigate(BrowserCookies.Forum.AbsoluteUri);
+        await WaitForPageAsync(web, """
+            document.readyState === 'complete' && document.querySelector('a[href*="action=logout"]') ? 'ok' : ''
+            """, "论坛会话尚未恢复，请稍后重试。", stop);
+        ForumAuthenticated = true;
+        return await ReconnectAsync(stop);
+    }
+
+    public async Task<byte[]> PrepareAsync(CancellationToken stop)
+    {
+        var web = await OpenAsync(stop);
+        if (web == null)
+        {
+            direct = new ForumLogin(SessionCookies);
+            var bytes = await direct.PrepareAsync(stop);
+            NeedsCode = bytes.Length != 0;
+            ready = true;
+            return bytes;
+        }
         web.Navigate(LoginPage);
         // Display the exact image already loaded by the page. A second GET can change the code.
         var image = await WaitForPageAsync(web, """
@@ -139,7 +162,7 @@ public sealed class PasswordLogin(IntPtr owner, string folder, Action<string>? l
               return '';
             })()
             """, "论坛未确认登录，请检查账号、密码和验证码。需要额外验证时请使用浏览器登录。", stop);
-        if (result != "ok") throw new InvalidDataException(result == "code" ? "验证码有误，请刷新后重新输入。" : "论坛未接受登录，请检查账号密码或使用浏览器登录。");
+        if (result != "ok") throw new InvalidDataException(result == "code" ? "验证码有误或已过期。请重新启动本次操作以获取新验证码。" : "论坛未接受登录，请检查账号密码或使用浏览器登录。");
 
         ForumAuthenticated = true;
         NeedsCode = false;
@@ -150,7 +173,7 @@ public sealed class PasswordLogin(IntPtr owner, string folder, Action<string>? l
     public async Task<IGameSession> ReconnectAsync(CancellationToken stop)
     {
         if (!ForumAuthenticated || controller == null) throw new InvalidOperationException("请先登录论坛");
-        var connection = await BrowserConnection.ConnectAsync(controller.CoreWebView2, stop, log);
+        var connection = await BrowserConnection.ConnectAsync(controller.CoreWebView2, stop, log, jar => SessionCookies = jar);
         SessionCookies = connection.Cookies;
         return connection.Session;
     }

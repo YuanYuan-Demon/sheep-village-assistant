@@ -122,6 +122,7 @@ public partial class MainWindow
         if (CurrentEditor is { } previous)
         {
             previous.Finished -= FinishEdit;
+            previous.Edited -= QueueSave;
             previous.MineFriendsRequested -= PickMineFriends;
             if (busy && previous.IsDirty) interruptedEditor = previous;
         }
@@ -130,6 +131,7 @@ public partial class MainWindow
             var editor = ReferenceEquals(interruptedEditor?.Original, task) ? interruptedEditor! : new TaskEditor(task);
             if (ReferenceEquals(editor, interruptedEditor)) interruptedEditor = null;
             editor.Finished += FinishEdit;
+            editor.Edited += QueueSave;
             editor.MineFriendsRequested += PickMineFriends;
             editor.CanPickMineFriends = selected != null && sessions.IsReady(selected.Id, selected.ExpectedUid);
             TaskSettings.Content = editor;
@@ -243,21 +245,35 @@ public partial class MainWindow
 
     void FinishEdit(bool save)
     {
-        if (!save || TrySave()) DisplaySettings();
+        if (!save && CurrentEditor is { } editor)
+        {
+            if (!editor.IsDirty && editor.Previous is { } prior) UpdateTask(editor.Original, prior);
+            editor.IsDirty = false;
+        }
+        if (TrySave())
+        {
+            if (!accountEdited) SaveState.Text = "已自动保存";
+            DisplaySettings();
+        }
     }
 
-    bool CommitTasks()
+    bool CommitTasks(bool focusError = true)
     {
         if (CurrentEditor is not { IsDirty: true } editor) return true;
-        if (!editor.TryRead(out var updated)) return false;
-        var task = editor.Original;
+        if (!editor.TryRead(out var updated,focusError)) return false;
         editor.IsDirty = false;
-        if (updated == task) return true;
+        if (editor.Original != updated) editor.Previous = editor.Original with { };
+        UpdateTask(editor.Original,updated);
+        return true;
+    }
+
+    void UpdateTask(TaskSpec task, TaskSpec updated)
+    {
+        if (updated == task) return;
         task.Name = updated.Name;
         task.Kind = updated.Kind;
         task.Options = updated.Options;
         RefreshRows(Tasks.SelectedItem as TaskSpec);
-        return true;
     }
 
     // The profile stores a plain List. Refreshing its view must not commit the old editor again.

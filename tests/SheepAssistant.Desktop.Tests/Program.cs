@@ -158,23 +158,32 @@ static class Program
             main.Show();
             main.UpdateLayout();
             app.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => { }));
-            Check(((MainViewModel)main.DataContext).ReadyAccounts.SetEquals([profile.Id]) &&
-                opened.Count == 2 && opened.All(game => game.Calls.SequenceEqual(["user.get"])), "startup only verifies UID and refuses mismatches");
-            Check(!store.HasSession(wrong) && !store.HasSession(expired) &&
-                store.RestoreSession(profile,out var afterStartup) != null && afterStartup == until,"startup removes expired and mismatched sessions without extending expiry");
+            var startupModel = (MainViewModel)main.DataContext;
+            Check(startupModel.ReadyAccounts.Count == 0 && opened.Count == 0 && store.HasSession(expired) && store.HasSession(wrong),
+                "startup does not contact the forum, verify roles or consume saved sessions");
+            ClickButton(main,"LoginButton");
+            Check(startupModel.ReadyAccounts.SetEquals([profile.Id]) && opened.Count == 1 && opened[0].Calls.SequenceEqual(["user.get"]) &&
+                store.RestoreSession(profile,out var afterLogin) != null && afterLogin == until,
+                "manual login restores only the selected account without running tasks or extending expiry");
+            var loginAccounts = (ListBox)main.FindName("Accounts");
+            loginAccounts.SelectedIndex = 1;
+            ClickButton(main,"LoginButton");
+            Check(!store.HasSession(wrong) && store.HasSession(expired) && startupModel.ReadyAccounts.SetEquals([profile.Id]) &&
+                opened.Count == 2 && opened[1].Calls.SequenceEqual(["user.get"]), "manual resume refuses mismatches and leaves other accounts alone");
+            loginAccounts.SelectedIndex = 0;
             Check(main.DataContext is MainViewModel && main.Content != null, "Fluent main window XAML and view model constructed");
             CheckWorkspaceDialog(main);
             CheckMinePicker(main, store, profile.Id);
             var username = (TextBox)main.FindName("Username");
             var byEmail = (RadioButton)main.FindName("ByEmail");
             var byUsername = (RadioButton)main.FindName("ByUsername");
-            Check(byUsername.IsChecked == true && username.IsReadOnly && username.Text == "test","bound username");
+            Check(byUsername.IsChecked == true && !username.IsReadOnly && username.Text == "test","editable saved username");
             byEmail.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,byEmail));
             Check(byEmail.IsChecked == true && !username.IsReadOnly && username.Text == "","switch to new email");
             Check(((PasswordBox)main.FindName("Password")).Password.Length == 0,"no password reuse on unverified email");
             username.Text = "new@example.invalid";
             byUsername.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,byUsername));
-            Check(byUsername.IsChecked == true && username.Text == "test" && username.IsReadOnly,"return to bound username");
+            Check(byUsername.IsChecked == true && username.Text == "test" && !username.IsReadOnly,"return to editable username");
             var tasks = (DataGrid)main.FindName("Tasks");
             Check(tasks.Columns.Count == 8 && tasks.Columns[0] is DataGridTemplateColumn, "single-click task toggles");
             Check(tasks.Columns.Count(c => c.Visibility == Visibility.Visible) == 2, "compact queue by default");
@@ -204,16 +213,21 @@ static class Program
             Check(pane.IsVisible && editor.Original == firstTask && tasks.Columns.Count(c => c.Visibility == Visibility.Visible) == 2,
                 "overview opens settings alongside the compact queue");
             ((TextBox)editor.FindName("MaxWolves")).Text = "-1";
+            WaitForAutoSave(main);
+            Check(store.Load().First().Tasks[0].Options.MaxWolves == firstTask.Options.MaxWolves &&
+                ((TextBlock)main.FindName("SaveState")).Text == "请修正任务参数","incomplete edits preserve saved task");
             tasks.SelectedIndex = 1;
             Check(tasks.SelectedIndex == 0 && ReferenceEquals(pane.Content,editor), "invalid value blocks selection change");
             ((TextBox)editor.FindName("MaxWolves")).Text = "37";
-            ((Button)editor.FindName("Save")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-            Check(firstTask.Options.MaxWolves == 37 && store.Load().First().Tasks[0].Options.MaxWolves == 37,"save task settings");
+            WaitForAutoSave(main);
+            Check(firstTask.Options.MaxWolves == 37 && store.Load().First().Tasks[0].Options.MaxWolves == 37,"autosave task settings");
             main.OpenEditor(firstTask,null);
             editor = (TaskEditor)pane.Content;
             ((TextBox)editor.FindName("MaxWolves")).Text = "99";
+            WaitForAutoSave(main);
+            Check(store.Load().First().Tasks[0].Options.MaxWolves == 99,"second task edit auto-saved");
             ((Button)editor.FindName("Cancel")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-            Check(firstTask.Options.MaxWolves == 37, "cancel task settings");
+            Check(firstTask.Options.MaxWolves == 37 && store.Load().First().Tasks[0].Options.MaxWolves == 37, "undo auto-saved settings");
             tasks.SelectedIndex = 1;
             main.UpdateLayout();
             main.Width = main.MinWidth;
@@ -269,10 +283,247 @@ static class Program
             CheckTaskActions(idle,idleStore);
             idle.Close();
             Check(!app.Windows.Cast<Window>().Contains(idle) && idleStore.Load().Count == 1,"idle close saves and exits instead of hiding");
+            CheckDirectLogin(Path.Combine(dir,"direct-login"), cookies);
+            CheckAutomaticLogin(Path.Combine(dir,"auto-login"));
             app.Shutdown();
             Console.WriteLine("All Windows desktop storage and dialog checks passed.");
         }
         finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+    }
+    static void WaitForAutoSave(MainWindow window)
+    {
+        var frame = new DispatcherFrame();
+        var timeout = new DispatcherTimer(DispatcherPriority.ApplicationIdle,window.Dispatcher) { Interval = TimeSpan.FromMilliseconds(720) };
+        timeout.Tick += (_,_) => { timeout.Stop(); frame.Continue = false; };
+        timeout.Start();
+        Dispatcher.PushFrame(frame);
+    }
+    static void CheckAutomaticLogin(string folder)
+    {
+        var store = new ProfileStore(folder);
+        store.SaveAutoCheck(false);
+        var a = new AccountProfile { Name = "第一", ExpectedUid = "A", Tasks = [new() { Kind = TaskKind.Wolves }] };
+        var b = new AccountProfile { Name = "第二", Tasks = [new() { Enabled = false },new() { Kind = TaskKind.Wolves }] };
+        store.Save([a,b]);
+        int logins = 0, resumes = 0;
+        string? unexpected = null;
+        CookieContainer Jar(string id)
+        {
+            var jar = new CookieContainer();
+            jar.Add(new Cookie("forum",id,"/",BrowserCookies.Forum.Host) { Secure = true });
+            return jar;
+        }
+        MainWindow Open()
+        {
+            var window = new MainWindow(store,(cookies,_) =>
+            {
+                resumes++;
+                var id = cookies.GetCookies(BrowserCookies.Forum)["forum"]!.Value;
+                if (id == "expired") throw new ForumSessionExpired("expired");
+                return Task.FromResult<IGameSession>(new DemoSession(id));
+            },(p,password,scheduled,_) =>
+            {
+                logins++;
+                var id = p.Id == a.Id ? "A" : "B";
+                Check(!scheduled && p.Username == "account-" + id && password == "secret-" + id,"automatic login isolation");
+                return Task.FromResult(((IGameSession)new DemoSession(unexpected ?? id),Jar(id)));
+            }) { WindowStartupLocation = WindowStartupLocation.Manual, ShowActivated = false, ShowInTaskbar = false,
+                Left = -5000, Top = -5000 };
+            window.Show();
+            window.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle,new Action(() => {}));
+            return window;
+        }
+        void Run(MainWindow window, bool demo = false)
+        {
+            var model = (MainViewModel)window.DataContext;
+            var frame = new DispatcherFrame();
+            var work = window.Dispatcher.InvokeAsync(() => window.RunPlan(true,demo,model.Profiles,false)).Task.Unwrap();
+            _ = work.ContinueWith(_ => window.Dispatcher.BeginInvoke(new Action(() => frame.Continue = false)),TaskScheduler.Default);
+            Dispatcher.PushFrame(frame);
+            work.GetAwaiter().GetResult();
+        }
+        var main = Open();
+        Check(main.FindName("LoginButton") is Button { IsVisible: true, Content: "登录" } && main.FindName("Captcha") == null &&
+            main.FindName("CaptchaImage") == null, "manual login is available but captcha stays in a dialog");
+        var refreshCode = main.Dispatcher.InvokeAsync(() =>
+        {
+            var dialog = main.OwnedWindows.OfType<WorkspaceDialog>().Single();
+            try
+            {
+                var body = (StackPanel)((Border)dialog.FindName("Card")).Child;
+                var button = ((StackPanel)body.Children[0]).Children.OfType<Button>().Single();
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent,button));
+            }
+            finally { if (dialog.IsVisible) dialog.Close(); }
+        },DispatcherPriority.ApplicationIdle);
+        var sample = Convert.FromBase64String("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==");
+        Check(main.PromptCaptcha(a,sample,default) == null,"refresh without submitting a code");
+        refreshCode.Task.GetAwaiter().GetResult();
+        var enterCode = main.Dispatcher.InvokeAsync(() =>
+        {
+            var dialog = main.OwnedWindows.OfType<WorkspaceDialog>().Single();
+            try
+            {
+                var body = (StackPanel)((Border)dialog.FindName("Card")).Child;
+                var submit = ((StackPanel)body.Children[^1]).Children.OfType<Button>().Single(button => button.IsDefault);
+                Check(!submit.IsEnabled && dialog.Title.Contains(a.Name),"captcha identifies the account and requires input");
+                body.Children.OfType<TextBox>().Single().Text = " 1234 ";
+                Check(submit.IsEnabled,"captcha prompt accepts typed code");
+                submit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent,submit));
+            }
+            finally { if (dialog.IsVisible) dialog.Close(); }
+        },DispatcherPriority.ApplicationIdle);
+        var code = main.PromptCaptcha(a,sample,default);
+        enterCode.Task.GetAwaiter().GetResult();
+        Check(code == "1234","in-app captcha returns user input only");
+        var accounts = (ListBox)main.FindName("Accounts");
+        foreach (var id in new[] { "A","B" })
+        {
+            accounts.SelectedIndex = id == "A" ? 0 : 1;
+            ((TextBox)main.FindName("Username")).Text = "account-" + id;
+            ((PasswordBox)main.FindName("Password")).Password = "secret-" + id;
+            Check(((CheckBox)main.FindName("Remember")).IsChecked == true,"remember login by default");
+            ((TextBox)main.FindName("ProfileName")).Text = "profile-" + id;
+            if (id == "B") WaitForAutoSave(main);
+        }
+        var saved = store.Load();
+        Check(saved[0].Name == "profile-A" && saved[1].Name == "profile-B" &&
+            store.Restore(saved[0]) == "secret-A" && store.Restore(saved[1]) == "secret-B" &&
+            !File.ReadAllText(Path.Combine(folder,"profiles.json")).Contains("secret-"),"save encrypted credentials before game login");
+        Run(main,true);
+        Check(logins == 0 && resumes == 0,"offline queue never logs in");
+        var model = (MainViewModel)main.DataContext;
+        ClickButton(main,"LoginButton");
+        Check(logins == 1 && resumes == 0 && model.ReadyAccounts.SetEquals([b.Id]) && model.AccountProgress.Count == 0,
+            "manual password login identifies the selected account without starting its queue");
+        Run(main);
+        saved = store.Load();
+        Check(logins == 2 && model.ReadyAccounts.Count == 2 && model.AccountProgress.Values.All(x => x.Completed == 1) &&
+            saved[1].ExpectedUid == "B" && saved[1].Tasks.SequenceEqual(b.Tasks) && store.Restore(saved[1]) == "secret-B",
+            "execute signs into both profiles, preserving disabled tasks and first-login password");
+        ((TextBox)main.FindName("ProfileName")).Text = "renamed";
+        WaitForAutoSave(main);
+        Check(saved.All(store.HasSession), "saving unchanged passwords preserves cookies");
+        ((TextBox)main.FindName("ProfileName")).Text = "saved-on-close";
+        main.Close();
+        Check(store.Load()[1].Name == "saved-on-close","close flushes pending account edits");
+        main = Open();
+        Check(resumes == 0 && logins == 2 && ((MainViewModel)main.DataContext).ReadyAccounts.Count == 0,
+            "restart leaves valid sessions untouched until an explicit action");
+        Run(main);
+        Check(resumes == 2 && logins == 2 && ((MainViewModel)main.DataContext).ReadyAccounts.Count == 2,
+            "restart and execute reuse cookies without password submissions");
+        main.Close();
+        store.SaveSession(saved[0],Jar("A"),DateTimeOffset.UtcNow.AddDays(-1));
+        main = Open();
+        Check(resumes == 2 && logins == 2 && store.HasSession(saved[0]),"startup leaves even expired sessions untouched");
+        Run(main);
+        Check(logins == 3 && ((MainViewModel)main.DataContext).ReadyAccounts.Count == 2,"expired session falls back to saved password");
+        main.Close();
+        store.SaveSession(saved[0],Jar("expired"));
+        main = Open();
+        Run(main);
+        Check(logins == 4 && store.HasSession(saved[0]),"server logout triggers password login on execute");
+        main.Close();
+        store.ForgetSession(a.Id);
+        unexpected = "B";
+        main = Open();
+        Run(main);
+        model = (MainViewModel)main.DataContext;
+        Check(model.AccountProgress[a.Id].Phase == QueuePhase.Failed && model.AccountProgress[b.Id].Completed == 1 &&
+            !store.HasSession(a) && store.Load()[0].ExpectedUid == "A","wrong automatic identity never runs another profile's tasks");
+        var remember = (CheckBox)main.FindName("Remember");
+        remember.IsChecked = false;
+        remember.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        ((PasswordBox)main.FindName("Password")).Password = "not-stored";
+        WaitForAutoSave(main);
+        saved = store.Load();
+        Check(!saved[0].RememberLogin && store.Restore(saved[0]) == null && store.Restore(saved[1]) == "secret-B",
+            "autosave respects the selected profile's password opt-out");
+        unexpected = null;
+        ((PasswordBox)main.FindName("Password")).Password = "secret-A";
+        Run(main);
+        Check(model.AccountProgress[a.Id].Completed == 1 && !store.HasSession(a) && store.Restore(saved[0]) == null,
+            "one-time password works during execution without storing a password or cookies");
+        main.Close();
+    }
+    static void CheckDirectLogin(string folder, CookieContainer cookies)
+    {
+        var store = new ProfileStore(folder);
+        store.SaveAutoCheck(false);
+        var first = new AccountProfile { Name = "原配置", Username = "one", ExpectedUid = "A",
+            Tasks = [new() { Name = "原任务", Options = new() { Budget = 456 } }] };
+        var second = new AccountProfile { Name = "另一配置", Username = "two", ExpectedUid = "B", Enabled = false,
+            Tasks = [new() { Name = "另一任务", Kind = TaskKind.Wolves, Enabled = false }] };
+        var draft = new AccountProfile { Name = "预设任务", Tasks = [new() { Name = "预设" }] };
+        store.Save([first,second,draft]);
+        store.Remember(first,"one-password");
+        var window = new MainWindow(store) { WindowStartupLocation = WindowStartupLocation.Manual,
+            ShowActivated = false, ShowInTaskbar = false, Left = -5000, Top = -5000 };
+        window.Show();
+        var vm = (MainViewModel)window.DataContext;
+        var accounts = (ListBox)window.FindName("Accounts");
+        var tasks = (DataGrid)window.FindName("Tasks");
+        var username = (TextBox)window.FindName("Username");
+        AccountProfile Current() => (AccountProfile)accounts.SelectedItem;
+        void Login(string uid, string? email = null, string? save = null)
+        {
+            var game = new DemoSession(uid);
+            try
+            {
+                vm.RunExclusiveAsync(ct => window.CompleteLoginAsync(game,ct,
+                    email == null ? null : (LoginMethod.Email,email,save,cookies))).GetAwaiter().GetResult();
+            }
+            catch { game.Dispose(); throw; }
+            Check(game.Calls.SequenceEqual(["user.get"]) && Current().ExpectedUid == uid &&
+                vm.ReadyAccounts.Contains(Current().Id) && ReferenceEquals(tasks.ItemsSource,Current().Tasks),
+                "manual login selects verified account, refreshes tasks and performs no writes");
+        }
+        username.Text = "other";
+        Check(((PasswordBox)window.FindName("Password")).Password.Length == 0 && Current().Username == "one",
+            "editing username clears autofill without changing original login");
+        Login("B","two@example.invalid","two-password");
+        Check(accounts.Items.Count == 3 && Current().Id == second.Id && Current().Name == second.Name &&
+            !Current().Enabled && Current().AlternateLogin == "two" && username.Text == "two@example.invalid" &&
+            store.Restore(first) == "one-password" && store.Restore(Current()) == "two-password" &&
+            store.HasSession(Current()) && !store.HasSession(first), "credentials follow verified role only");
+        username.Text = "three@example.invalid";
+        Check(((PasswordBox)window.FindName("Password")).Password.Length == 0 && store.HasSession(Current()),
+            "changing login input clears autofill without erasing previous session");
+        Login("C","three@example.invalid");
+        var created = Current();
+        Check(accounts.Items.Count == 4 && created.Name == "离线角色" && created.Tasks.Count == 2 &&
+            created.Tasks.All(t => t.Id != second.Tasks[0].Id) && !store.HasSession(created),
+            "new role receives independent defaults");
+        Login("A");
+        Check(Current().Id == first.Id && username.Text == "one" && vm.ReadyAccounts.Count == 3,
+            "browser switch preserves previous sessions and login identifiers");
+        accounts.SelectedIndex = 2;
+        Login("C");
+        Check(Current().Id == created.Id && vm.Profiles[2].ExpectedUid == "", "existing UID takes priority over draft");
+        accounts.SelectedIndex = 2;
+        Login("D");
+        Check(Current().Id == draft.Id && accounts.Items.Count == 4, "first login reuses selected draft");
+        bool unidentified = false;
+        try { Login(""); } catch (InvalidDataException) { unidentified = true; }
+        Check(unidentified && Current().Id == draft.Id && accounts.Items.Count == 4, "missing UID cannot select or create a role");
+        using (File.Open(Path.Combine(folder,"profiles.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            bool rejected = false;
+            try { Login("E"); } catch (InvalidOperationException) { rejected = true; }
+            Check(rejected && accounts.Items.Count == 4 && Current().Id == draft.Id && vm.ReadyAccounts.Count == 4,
+                "save failure rolls back provisional profile");
+            rejected = false;
+            try { Login("B","other@example.invalid","replacement"); } catch (InvalidOperationException) { rejected = true; }
+            Check(rejected && Current().Id == draft.Id && vm.Profiles[1].Username == "two@example.invalid" &&
+                store.Restore(vm.Profiles[1]) == "two-password", "save failure preserves existing role and credentials");
+        }
+        window.Close();
+        var saved = store.Load();
+        Check(saved.Count == 4 && saved[0].Tasks.SequenceEqual(first.Tasks) && saved[1].Tasks.SequenceEqual(second.Tasks) &&
+            saved[2].Tasks.SequenceEqual(draft.Tasks) && saved[2].Name == draft.Name &&
+            saved[2].ExpectedUid == "D" && saved[3].Id == created.Id && store.Restore(saved[1]) == "two-password",
+            "switching and adding roles preserves task IDs, order, settings, and stored credentials on disk");
     }
     static void ClickButton(FrameworkElement view, string name) =>
         ((Button)view.FindName(name)).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
@@ -336,7 +587,7 @@ static class Program
         ClickButton(editor, "PickMineFriends");
         Check(interaction.Task.IsCompleted, "friend picker opened for the verified session");
         interaction.Task.GetAwaiter().GetResult();
-        ClickButton(editor, "Save");
+        WaitForAutoSave(window);
         var saved = store.Load().Single(profile => profile.Id == owner).Tasks.Single(task => task.Kind == TaskKind.MineHelp);
         Check(saved.Options.MineWhitelistOnly && saved.Options.MineFriendUids == "a\nb", "picker adds stable UIDs and saves deduplicated order and mode");
         var tasks = (DataGrid)window.FindName("Tasks");
@@ -351,8 +602,6 @@ static class Program
         Check(Equals(add.Header,"访问好友奖励"),"visit reward is selectable");
         ClickItem(add);
         ClickItem(add);
-        var save = (Button)window.FindName("SaveButton");
-        save.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,save));
         var saved = store.Load().Single();
         Check(saved.Tasks.Count == 2 && saved.Tasks.All(t => t.Enabled && t.Kind == TaskKind.VisitRewards),
             "visit queue persists independently of the old tasks");
