@@ -106,6 +106,33 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         if (logs.Count > 2500) logs.RemoveAt(0);
         Logs.ScrollIntoView(logs[^1]);
     }
+    void LogsRightClick(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject node && Ancestor<ListBoxItem>(node) is { IsSelected: false } item)
+            Logs.SelectedItem = item.DataContext;
+    }
+    void LogsKeyDown(object sender, KeyEventArgs e)
+    {
+        if (Keyboard.Modifiers != ModifierKeys.Control) return;
+        if (e.Key == Key.A) Logs.SelectAll();
+        else if (e.Key == Key.C) CopySelectedLogs(sender, e);
+        else return;
+        e.Handled = true;
+    }
+    void SelectAllLogs(object sender, RoutedEventArgs e) => Logs.SelectAll();
+    void CopyAllLogs(object sender, RoutedEventArgs e) => CopyLogs(logs);
+    void CopySelectedLogs(object sender, RoutedEventArgs e)
+    {
+        var selectedLines = Logs.SelectedItems.Cast<string>().ToHashSet(ReferenceEqualityComparer.Instance);
+        CopyLogs(logs.Where(selectedLines.Contains));
+    }
+    void CopyLogs(IEnumerable<string> lines)
+    {
+        var text = string.Join(Environment.NewLine, lines);
+        if (text.Length == 0) return;
+        try { Clipboard.SetText(text); }
+        catch (System.Runtime.InteropServices.ExternalException) { Log("剪贴板正忙，请稍后再复制。"); }
+    }
     MessageBoxResult Confirm(string message, string title, MessageBoxImage icon = MessageBoxImage.Question)
     {
         modalDepth++;

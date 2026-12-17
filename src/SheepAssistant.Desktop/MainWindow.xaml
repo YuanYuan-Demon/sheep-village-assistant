@@ -14,6 +14,7 @@
       </ResourceDictionary.MergedDictionaries>
       <local:AccountStateConverter x:Key="AccountState"/>
       <BooleanToVisibilityConverter x:Key="BoolVisibility"/>
+      <local:LogConverter x:Key="LogPart"/>
     </ResourceDictionary>
   </Window.Resources>
   <Grid Background="#F2F6F4">
@@ -216,13 +217,48 @@
         </Border>
       </Grid>
       <GridSplitter Grid.Row="2" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Background="Transparent" ResizeDirection="Rows"/>
-    <Border Grid.Row="3" Background="White" CornerRadius="8" Padding="12" Margin="0,6,0,0">
-      <DockPanel>
-        <Button DockPanel.Dock="Top" Content="历史" Click="HistoryClick"/>
-        <TextBlock DockPanel.Dock="Top" Text="运行日志" FontSize="15" FontWeight="Bold" Margin="0,0,0,6"/>
-        <ListBox x:Name="Logs" FontFamily="Consolas, Microsoft YaHei UI" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Auto"/>
-      </DockPanel>
-    </Border>
+      <Border Grid.Row="3" Style="{StaticResource Panel}" Padding="18,0,18,10">
+        <DockPanel>
+          <DockPanel DockPanel.Dock="Top" Height="49">
+            <Button DockPanel.Dock="Right" Style="{StaticResource Flat}" Tag="&#xE8C8;" Content="复制全部" Click="CopyAllLogs"/>
+            <Button DockPanel.Dock="Right" Style="{StaticResource Flat}" Tag="&#xE81C;" Content="历史记录" Click="HistoryClick" Margin="0,0,5,0"/>
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="&#xE9D5;" Style="{StaticResource HeadingIcon}"/>
+              <TextBlock Text="运行日志" Style="{StaticResource Heading}"/>
+            </StackPanel>
+          </DockPanel>
+          <Grid>
+            <ListBox x:Name="Logs" BorderThickness="0" Background="Transparent" Padding="0" ItemContainerStyle="{StaticResource ListRow}"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionMode="Extended" PreviewKeyDown="LogsKeyDown" PreviewMouseRightButtonDown="LogsRightClick">
+              <ListBox.ItemTemplate>
+                <DataTemplate>
+                  <Grid Margin="0,4">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="73"/><ColumnDefinition Width="20"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                    <TextBlock Text="{Binding Converter={StaticResource LogPart},ConverterParameter=Time}" Foreground="#70867C" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0"/>
+                    <Ellipse Grid.Column="1" Width="6" Height="6" VerticalAlignment="Top" Margin="0,6,9,0" Fill="{Binding Converter={StaticResource LogPart},ConverterParameter=Color}"/>
+                    <TextBlock Grid.Column="2" Text="{Binding Converter={StaticResource LogPart}}" TextWrapping="Wrap" Foreground="#324F43"/>
+                  </Grid>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+              <ListBox.ContextMenu>
+                <ContextMenu>
+                  <MenuItem Header="复制所选" InputGestureText="Ctrl+C" Click="CopySelectedLogs"/>
+                  <MenuItem Header="全选" InputGestureText="Ctrl+A" Click="SelectAllLogs"/>
+                  <MenuItem Header="复制全部" Click="CopyAllLogs"/>
+                </ContextMenu>
+              </ListBox.ContextMenu>
+            </ListBox>
+            <TextBlock Text="等待运行，任务进度将在这里显示" HorizontalAlignment="Center" IsHitTestVisible="False">
+              <TextBlock.Style>
+                <Style TargetType="TextBlock" BasedOn="{StaticResource Caption}">
+                  <Setter Property="Visibility" Value="Collapsed"/>
+                  <Style.Triggers><DataTrigger Binding="{Binding HasItems,ElementName=Logs}" Value="False"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
+          </Grid>
+        </DockPanel>
+      </Border>
       <DockPanel Grid.Row="4" Margin="2,0">
         <ProgressBar x:Name="Progress" DockPanel.Dock="Right" Width="144" Height="6" Maximum="{Binding Total, Mode=OneWay}" Value="{Binding Completed, Mode=OneWay}"
                      Foreground="{StaticResource Pine}" Background="#DCE7E1" Margin="12,0,0,0"/>

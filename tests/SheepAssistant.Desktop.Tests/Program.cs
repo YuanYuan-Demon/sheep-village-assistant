@@ -141,6 +141,8 @@ static class Program
             bound.ExpectedUid = profile.ExpectedUid;
             accounts.SelectedIndex = 0;
             Check(accounts.SelectedIndex == 0 && username.Text == "test", "return to logged in account");
+            var logs = (ListBox)main.FindName("Logs");
+            Check(logs.SelectionMode == SelectionMode.Extended && logs.ContextMenu?.Items.Count == 3, "log selection and copy menu");
             Check(store.PasswordLoginFolder(profile.Id) != store.BrowserFolder(profile.Id) &&
                 store.PasswordLoginFolder(profile.Id) != store.PasswordLoginFolder(Guid.NewGuid()), "private password login isolation");
             var progress = (ProgressBar?)main.FindName("Progress");
