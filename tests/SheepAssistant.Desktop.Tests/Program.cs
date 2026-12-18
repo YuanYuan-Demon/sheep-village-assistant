@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using SheepAssistant.Core;
 using SheepAssistant.Desktop;
@@ -25,21 +26,27 @@ static class Program
             var configPath = Path.Combine(dir,"profiles.json");
             Directory.CreateDirectory(dir);
             File.WriteAllText(configPath, """
-                [{"Tasks":[{"Kind":2},{"Kind":0,"Enabled":false,"Options":{"Budget":345,"MaxWolves":7,"Strategy":2}},
-                            {"Kind":1,"Options":{"Strategy":3}},{"Kind":0,"Options":{"Strategy":1}}]}]
+                [{"Tasks":[{"Kind":2,"Options":{"SkipFriendMap":true}},{"Kind":0,"Enabled":false,"Options":{"Budget":345,"MaxWolves":7,"Strategy":2}},
+                            {"Kind":1,"Options":{"Strategy":3,"SkipFriendMap":false}},{"Kind":0,"Options":{"Strategy":1}},
+                            {"Kind":1,"Options":{"Price":0,"Order":2,"Budget":678}},{"Kind":1,"Options":{"Price":1}},{"Kind":1,"Options":{"Price":2}}]}]
                 """);
             var migrated = store.Load().Single();
             var tasksAfter = migrated.Tasks;
-            Check(tasksAfter.Select(t => (int)t.Kind).SequenceEqual([2,1,2,1,1,2]) &&
-                  tasksAfter.Select(t => t.Enabled).SequenceEqual([true,false,false,true,true,true]), "expand legacy tasks in place");
+            Check(tasksAfter.Select(t => (int)t.Kind).SequenceEqual([2,1,2,1,1,2,1,1,1]) &&
+                  tasksAfter.Select(t => t.Enabled).SequenceEqual([true,false,false,true,true,true,true,true,true]), "expand legacy tasks in place");
             Check(tasksAfter[1].Options.Budget == 345 && tasksAfter[2].Options.MaxWolves == 7 &&
-                !ReferenceEquals(tasksAfter[1].Options,tasksAfter[2].Options) && tasksAfter.Select(t => t.Id).Distinct().Count() == 6,
+                !ReferenceEquals(tasksAfter[1].Options,tasksAfter[2].Options) && tasksAfter.Select(t => t.Id).Distinct().Count() == tasksAfter.Count,
                 "independent settings and ids after migration");
             Check(tasksAfter[1].Options is { Order: HireOrder.LowLevel, Price: HirePrice.AllowFull, FillToTarget: false } &&
-                tasksAfter[3].Options is { Order: HireOrder.HighLevel, Price: HirePrice.OneTenthOnly } &&
+                tasksAfter[3].Options is { Order: HireOrder.HighLevel, Price: HirePrice.Discounted } &&
                 tasksAfter[4].Options is { Order: HireOrder.HighLevel, Price: HirePrice.AllowFull }, "legacy strategy migration");
+            Check(tasksAfter[6].Options is { Price: HirePrice.Discounted, Order: HireOrder.HighPower, Budget: 678 } &&
+                tasksAfter[7].Options.Price == HirePrice.Discounted && tasksAfter[8].Options.Price == HirePrice.AllowFull,
+                "migrate only the removed one-tenth price option");
             store.Save([migrated]);
-            Check(!File.ReadAllText(configPath).Contains("\"Strategy\""), "only independent hiring choices are saved");
+            var savedConfig = File.ReadAllText(configPath);
+            Check(!savedConfig.Contains("\"Strategy\"") && !savedConfig.Contains("\"SkipFriendMap\"") && !savedConfig.Contains("\"Price\": 0"),
+                "obsolete options are omitted on save");
             Check(store.Load().Single().Tasks.SequenceEqual(tasksAfter), "migration preserves ids on reload and does not expand twice");
             var profile = new AccountProfile { Name = "测试", Username = "test", ExpectedUid = "uid", Tasks = [new() { Kind = TaskKind.Wolves }, new() { Kind = TaskKind.Workers, Enabled = false }] };
             store.Save([profile]); var p = store.Load().Single();
@@ -119,9 +126,13 @@ static class Program
                       (((StackPanel)panel.FindName("Wolves")).Visibility == Visibility.Visible) == (kind == TaskKind.Wolves), "task settings visibility");
                 Check((((Grid)panel.FindName("MineSettings")).Visibility == Visibility.Visible) == (kind == TaskKind.MineHelp),
                     "mine settings visibility");
-                var quick = (CheckBox)panel.FindName("SkipFriendMap");
-                Check((quick.Visibility == Visibility.Visible) == (kind is TaskKind.Workers or TaskKind.Wolves) && quick.IsChecked == false,
-                    "skip map is opt-in for workers and wolves only");
+                Check(panel.FindName("SkipFriendMap") == null, "map skipping is built in");
+                if (kind == TaskKind.Workers)
+                {
+                    var price = (ComboBox)panel.FindName("Price");
+                    Check(price.Items.Cast<ComboBoxItem>().Select(item => item.Content).SequenceEqual(["仅折扣", "接受全价"]) &&
+                        Equals(price.SelectedValue, HirePrice.Discounted), "only the two supported price options, discounted by default");
+                }
                 if (kind == TaskKind.MineHelp) continue;
                 if (kind == TaskKind.VisitRewards)
                 {
@@ -132,13 +143,9 @@ static class Program
                         Check(Equals(values.Convert(visit,typeof(string),column,System.Globalization.CultureInfo.InvariantCulture),"—"),"hide unrelated visit settings");
                     continue;
                 }
-                quick.IsChecked = true;
-                quick.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
-                Check(panel.IsDirty && panel.TryRead(out var direct) && direct.Options.SkipFriendMap &&
-                    ((CheckBox)new TaskEditor(direct).FindName("SkipFriendMap")).IsChecked == true, "fast mode edits round-trip");
                 var amount = (TextBox)panel.FindName(kind == TaskKind.Workers ? "Budget" : "MaxWolves");
                 amount.Text = "-1";
-                Check(!panel.TryRead(out _), "invalid task amount");
+                Check(panel.IsDirty && !panel.TryRead(out _), "invalid task amount marks the editor dirty");
                 amount.Text = "71";
                 Check(panel.TryRead(out var edit) && (kind == TaskKind.Workers ? edit.Options.Budget : edit.Options.MaxWolves) == 71, "task changes");
             }
@@ -254,7 +261,17 @@ static class Program
             Check(budgetBox.Text == "" && ((TextBlock)workerEditor.FindName("Hint")).Text.Contains("自动保存"), "blank worker budget and persistence hint");
             ((ComboBox)workerEditor.FindName("Strategy")).SelectedValue = HireOrder.LowLevel;
             ((ComboBox)workerEditor.FindName("Price")).SelectedValue = HirePrice.Discounted;
-            ((ComboBox)workerEditor.FindName("HireMode")).SelectedIndex = 1;
+            var hireMode = (ComboBox)workerEditor.FindName("HireMode");
+            void CheckHireModeLabel(string label)
+            {
+                main.UpdateLayout();
+                var presenter = (ContentPresenter)hireMode.Template.FindName("PART_ContentPresenter", hireMode);
+                Check(VisualTreeHelper.GetChild(presenter, 0) is TextBlock text && text.Text == label &&
+                    text.ActualWidth <= presenter.ActualWidth, $"compact hire mode displays all of {label}");
+            }
+            CheckHireModeLabel("每次新增");
+            hireMode.SelectedIndex = 1;
+            CheckHireModeLabel("补足到");
             WaitForAutoSave(main);
             Check(store.Load()[0].Tasks[1].Options is { Order: HireOrder.LowLevel, Price: HirePrice.Discounted, FillToTarget: true, Budget: null },
                 "independent worker settings auto-save without typing");

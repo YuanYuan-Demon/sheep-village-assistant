@@ -7,7 +7,7 @@ namespace SheepAssistant.Core;
 public enum TaskKind { Workers = 1, Wolves = 2, VisitRewards = 3, MineHelp = 4 }
 public enum Strategy { HighLevel = 1, LowLevel = 2, DiscountOnly = 3 }
 public enum HireOrder { HighLevel, LowLevel, HighPower }
-public enum HirePrice { OneTenthOnly, Discounted, AllowFull }
+public enum HirePrice { Discounted = 1, AllowFull = 2 }
 public sealed record TaskOptions
 {
     // Read old profiles without writing the combined strategy back on save.
@@ -17,19 +17,24 @@ public sealed record TaskOptions
         {
             Strategy.HighLevel => (HireOrder.HighLevel, HirePrice.AllowFull),
             Strategy.LowLevel => (HireOrder.LowLevel, HirePrice.AllowFull),
-            Strategy.DiscountOnly => (HireOrder.HighLevel, HirePrice.OneTenthOnly),
+            Strategy.DiscountOnly => (HireOrder.HighLevel, HirePrice.Discounted),
             _ => throw new InvalidDataException("未知雇佣策略")
         };
     }
     public HireOrder Order { get; set; } = HireOrder.HighLevel;
-    public HirePrice Price { get; set; } = HirePrice.OneTenthOnly;
+    private HirePrice price = HirePrice.Discounted;
+    public HirePrice Price
+    {
+        get => price;
+        // Older profiles store 0 for the option requiring exactly 10% of full price.
+        set => price = value == 0 ? HirePrice.Discounted : value;
+    }
     public bool FillToTarget { get; set; }
     public long? Budget { get; set; }
     public long Reserve { get; set; }
     public long MinPower { get; set; } = 100;
     public int MaxHires { get; set; } = 3;
     public int MaxWolves { get; set; } = 60;
-    public bool SkipFriendMap { get; set; }
     public bool MineWhitelistOnly { get; set; }
     public string MineFriendUids { get; set; } = "";
 
@@ -142,7 +147,6 @@ public static class FriendTasks
     }
     static bool AcceptsRate(HirePrice price, double rate) => price switch
     {
-        HirePrice.OneTenthOnly => rate == 0.1,
         HirePrice.Discounted => rate < 1,
         HirePrice.AllowFull => true,
         _ => false
@@ -233,7 +237,6 @@ public static class FriendTasks
         log(worker
             ? $"好友 {ranked.Length} 人，正在按雇佣条件筛选"
             : $"好友 {friends.Count} 人，目标间谍狼 {ranked.Length} 只");
-        if (execute && opt.SkipFriendMap) log("快速模式：不进入好友地图，仍在提交前核对目标");
         int failures = 0, checkedFriends = 0, filtered = 0;
         using var progress = new PeriodicTimer(TimeSpan.FromSeconds(5));
         var tick = progress.WaitForNextTickAsync().AsTask();
@@ -254,8 +257,7 @@ public static class FriendTasks
             try
             {
                 // Preview can use a complete list quote. Never hire on a list quote alone.
-                bool needProfile = worker ? (execute || offer == null) : (execute && !opt.SkipFriendMap);
-                if (needProfile)
+                if (worker && (execute || offer == null))
                 {
                     void ReportProgress() => log($"正在核对第 {index + 1}/{ranked.Length} 位好友，已读取 {checkedFriends} 人" +
                         (slots == 0 ? "" : $"，{(execute ? "已" : "预计")}雇佣 {hires}/{slots} 人"));
@@ -274,37 +276,22 @@ public static class FriendTasks
                     var profile = await read; var friend = Row(profile.Data);
                     if (Id(friend.Get("uid")) != uid) throw new InvalidDataException("好友资料与目标不符");
                     checkedFriends++;
-                    if (worker)
+                    var fresh = Quote(friend, owner, profile.Now, config!, opt);
+                    if (offer != null && fresh != null && (fresh.Cost > offer.Cost || fresh.Rate > offer.Rate))
                     {
-                        var fresh = Quote(friend, owner, profile.Now, config!, opt);
-                        if (offer != null && fresh != null && (fresh.Cost > offer.Cost || fresh.Rate > offer.Rate))
-                        {
-                            log(label + " 报价高于好友列表，跳过雇佣");
-                            fresh = null;
-                        }
-                        offer = fresh;
+                        log(label + " 报价高于好友列表，跳过雇佣");
+                        fresh = null;
                     }
+                    offer = fresh;
                     var name = SafeName(friend.Get("name")); if (name.Length > 0) label = name;
                 }
                 if (offer != null && offer.Cost > funds - silver) offer = null;
                 if (worker && offer == null) { failures = 0; continue; }
-                if (execute)
+                if (execute && !worker)
                 {
-                    if (!opt.SkipFriendMap) await Call("user.get_umap", Obj(("uid", uid)));
-                    if (!opt.SkipFriendMap && offer != null && config != null)
-                    {
-                        var latest = await Call("user.get", Obj(("uid", uid))); var current = Row(latest.Data);
-                        if (Id(current.Get("uid")) != uid) throw new InvalidDataException("好友资料与目标不符");
-                        var check = Quote(current, owner, latest.Now, config, opt);
-                        if (check == null || check.Cost > offer.Cost || check.Rate > offer.Rate) { log(label + " 价格或状态变化，跳过雇佣"); offer = null; }
-                        else offer = check;
-                    }
-                    else if (!worker)
-                    {
-                        var current = Row((await Call("user.get")).Data);
-                        if (Id(current.Get("uid")) != owner) throw new InvalidDataException("账号身份变化");
-                        if (!Data.Array(current.Get("visit_fids")).Select(Id).Contains(uid)) { failures = 0; continue; }
-                    }
+                    var current = Row((await Call("user.get")).Data);
+                    if (Id(current.Get("uid")) != owner) throw new InvalidDataException("账号身份变化");
+                    if (!Data.Array(current.Get("visit_fids")).Select(Id).Contains(uid)) { failures = 0; continue; }
                 }
             }
             catch (ReadFailure)

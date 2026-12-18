@@ -31,6 +31,6 @@ public static class TaskLabels
     };
     public static string Name(HirePrice price) => price switch
     {
-        HirePrice.OneTenthOnly => "仅 1 折", HirePrice.Discounted => "仅折扣", HirePrice.AllowFull => "接受全价", _ => "未知价格"
+        HirePrice.Discounted => "仅折扣", HirePrice.AllowFull => "接受全价", _ => "未知价格"
     };
 }

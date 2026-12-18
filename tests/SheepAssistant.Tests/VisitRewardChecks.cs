@@ -23,7 +23,8 @@ static class VisitRewardChecks
             var messages = new List<string>();
             await new QueueRunner(sessions).RunAsync([profile],true,messages.Add,default);
             Check(mixed.Calls.Count(c => c == "user.visit_friend") == 2 && mixed.Calls.Count(c => c == "user.get_umap") == 4 &&
-                messages.Any(s => s.Contains("本次确认领取 2 份")),"earlier map visits count toward the same daily limit");
+                mixed.Calls.IndexOf("user.get_umap") > mixed.Calls.LastIndexOf("user.visit_friend") &&
+                messages.Any(s => s.Contains("本次确认领取 4 份")), "wolf task leaves all map visits to the visit reward task");
         }
 
         foreach (var mode in new[] { "preview","execute","full","missing","wrong-owner","wrong-friend","wrong-map","unconfirmed","cancel" })
