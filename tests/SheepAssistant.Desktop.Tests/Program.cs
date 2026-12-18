@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
+using System.Windows.Media.Imaging;
 using SheepAssistant.Core;
 using SheepAssistant.Desktop;
 static class Program
@@ -169,6 +170,8 @@ static class Program
             main.Show();
             main.UpdateLayout();
             app.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => { }));
+            Check(main.FindName("SidebarLogo") is Image { Source: BitmapSource { PixelWidth: >= 256, PixelHeight: >= 256 } },
+                "sidebar logo uses a high-resolution image source");
             var startupModel = (MainViewModel)main.DataContext;
             Check(startupModel.ReadyAccounts.Count == 0 && opened.Count == 0 && store.HasSession(expired) && store.HasSession(wrong),
                 "startup does not contact the forum, verify roles or consume saved sessions");
@@ -1066,7 +1069,7 @@ static class Program
             catch (InvalidDataException) { rejected = true; }
             Check(rejected && !Directory.EnumerateFileSystemEntries(stage).Any(),"bad checksum blocked before extraction");
             var exe = await ReleaseUpdate.VerifyAndExtractAsync(zip,hash,stage,ReleaseUpdate.Current,default);
-            Check(File.Exists(exe) && File.Exists(Path.Combine(stage,"SheepAssistant.dll")),"real release ZIP verified");
+            Check(Path.GetFileName(exe) == "羊村助手.exe" && File.Exists(exe), "published ZIP contains the Chinese-named launcher");
             Console.WriteLine("Actual published ZIP checksum and update extraction passed.");
         }
         finally { Directory.Delete(root,true); }

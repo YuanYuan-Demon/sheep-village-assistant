@@ -55,7 +55,7 @@ dotnet run --project tests/SheepAssistant.Tests
 dotnet publish src/SheepAssistant.Desktop -c Release -r win-x64 --self-contained true -o publish/SheepAssistant
 ```
 
-本地固定使用 `publish/SheepAssistant/SheepAssistant.exe`，保留同目录依赖。再次发布前关闭助手主窗口，重复上面的命令即可更新。CI 进行 Windows Release 构建、离线测试及发布产物上传。
+本地固定使用 `publish/SheepAssistant/羊村助手.exe`，保留同目录依赖。再次发布前关闭助手主窗口，重复上面的命令即可更新。仍在使用 `SheepAssistant.exe` 的旧版用户需手动解压一次新版发布包，后续可继续使用程序内更新。CI 进行 Windows Release 构建、离线测试及发布产物上传。
 
 ## 用 act 在本机运行 CI
 

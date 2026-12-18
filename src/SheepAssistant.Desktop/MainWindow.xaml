@@ -3,7 +3,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
     xmlns:local="clr-namespace:SheepAssistant.Desktop"
-    Title="羊村助手" Width="1320" Height="840" MinWidth="980" MinHeight="660" WindowStartupLocation="CenterScreen"
+    Title="羊村助手" Icon="Assets/SheepAssistant.ico" Width="1320" Height="840" MinWidth="980" MinHeight="660" WindowStartupLocation="CenterScreen"
     ExtendsContentIntoTitleBar="True" Background="{DynamicResource WorkspaceBackground}" Foreground="{DynamicResource Ink}"
     FontFamily="{DynamicResource WorkspaceFont}" FontSize="13" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" Closing="OnClosing">
   <Window.Resources>
@@ -27,7 +27,7 @@
     <Border Grid.RowSpan="2" Background="White" BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0">
       <DockPanel>
         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="19,30,0,21">
-          <ContentControl Content="{StaticResource SheepFace}" Width="47" Height="47"/>
+          <Image x:Name="SidebarLogo" Source="Assets/SheepAssistant.png" Width="47" Height="47" RenderOptions.BitmapScalingMode="HighQuality"/>
           <TextBlock Text="羊村助手" FontSize="21" FontWeight="Bold" Foreground="{StaticResource Ink}" VerticalAlignment="Center" Margin="9,0,0,2"/>
         </StackPanel>
         <StackPanel DockPanel.Dock="Bottom">

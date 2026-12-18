@@ -97,8 +97,9 @@ public static class ReleaseUpdate
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!); entry.ExtractToFile(path,false);
             }
         }
-        var exe = Path.Combine(staging,"SheepAssistant.exe");
-        if (!File.Exists(exe) || !File.Exists(Path.Combine(staging,"SheepAssistant.dll")) || !File.Exists(Path.Combine(staging,"SheepAssistant.runtimeconfig.json")))
+        var exe = Path.Combine(staging, "羊村助手.exe");
+        if (!File.Exists(exe)) exe = Path.Combine(staging, "SheepAssistant.exe");
+        if (!File.Exists(exe) || !File.Exists(Path.ChangeExtension(exe, ".dll")) || !File.Exists(Path.ChangeExtension(exe, ".runtimeconfig.json")))
             throw new InvalidDataException("更新包缺少程序或运行配置");
         var version = FileVersionInfo.GetVersionInfo(exe);
         if (version.FileMajorPart != target.Major || version.FileMinorPart != target.Minor || version.FileBuildPart != target.Build) throw new InvalidDataException("更新包版本不匹配");
