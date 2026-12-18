@@ -134,6 +134,10 @@
             <Grid.RowDefinitions><RowDefinition Height="52"/><RowDefinition Height="23"/><RowDefinition Height="38"/></Grid.RowDefinitions>
             <DockPanel>
               <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button x:Name="FrontlineButton" Style="{StaticResource Subtle}" Tag="&#xE9D9;" Content="前线与派工" Click="FrontlineClick" Margin="0,0,8,0"
+                        ToolTip="查询当前角色的前线狼群、苦工和塔，可选开启自动升级"/>
+                <Button x:Name="StopDispatchButton" Style="{StaticResource Flat}" Foreground="#B84539" Content="停止派工" Visibility="Collapsed"
+                        Click="StopDispatchClick" Margin="0,0,8,0" ToolTip="停止当前账号的后续派工，不撤销已开工的升级"/>
                 <Border Background="#EEF4F1" Padding="3" CornerRadius="8" VerticalAlignment="Center" Margin="0,0,9,0">
                   <StackPanel Orientation="Horizontal">
                     <RadioButton Style="{StaticResource LoginChoice}" x:Name="ByUsername" GroupName="LoginType" Content="用户名" Click="ChooseLoginMethod"/>

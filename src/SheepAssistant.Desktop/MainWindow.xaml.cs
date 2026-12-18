@@ -72,7 +72,9 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         AccountReorder = new LiveReorder(Accounts, node => !busy && Ancestor<CheckBox>(node) == null ? Ancestor<ListBoxItem>(node) : null,
             () => !busy && CommitTasks(), (from, to) => { profiles.Move(from, to); TrySave(); });
         try { schedule = store.LoadSchedule(); } catch { Log("定时配置读取失败，定时运行已禁用。"); }
-        timer.Tick += ScheduleTick; timer.Start();
+        timer.Tick += ScheduleTick;
+        timer.Tick += DispatchTick;
+        timer.Start();
         try { autoCheck = store.LoadAutoCheck(); } catch { autoCheck = false; }
         Loaded += async (_, _) =>
         {
@@ -169,6 +171,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     void UpdateIdentity()
     {
         vm.UpdateReadyAccounts(sessions);
+        UpdateDispatchState();
         var ready = selected != null && vm.ReadyAccounts.Contains(selected.Id);
         if (CurrentEditor is { } editor) editor.CanPickMineFriends = ready;
         IdentityBadge.Visibility = selected == null ? Visibility.Collapsed : Visibility.Visible;

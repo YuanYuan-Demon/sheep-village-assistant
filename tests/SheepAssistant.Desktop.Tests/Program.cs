@@ -180,6 +180,7 @@ static class Program
             loginAccounts.SelectedIndex = 0;
             Check(main.DataContext is MainViewModel && main.Content != null, "Fluent main window XAML and view model constructed");
             CheckWorkspaceDialog(main);
+            CheckFrontline(main, opened[0]);
             CheckMinePicker(main, store, profile.Id);
             var username = (TextBox)main.FindName("Username");
             var byEmail = (RadioButton)main.FindName("ByEmail");
@@ -562,6 +563,117 @@ static class Program
             Check(result == accept, "only explicit confirmation accepts the dialog");
         }
     }
+    static void CheckTowerMap()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var ready = new TowerState("11_6", "shaota", "哨塔", 63, 0, null, 100, 244, 1000, true);
+        var state = new FrontlineSnapshot("test", "m4A", "test_m4A", now, 1000, 24, true, "", [],
+        [
+            ready, ready with { Place = "4_5", Level = 58, Rise = 19, Done = now.AddMinutes(8) },
+            ready with { Place = "4_2", Level = 0, Rise = 1, Done = now.AddMinutes(3) },
+            ready with { Place = "7_8", Level = 100 }, ready with { Place = "8_3", Valid = false },
+            ready with { Place = "6_5", Rise = 1, Done = now }, ready with { Place = "999999999_8" },
+            ready with { Place = "04_5" }, ready with { Place = "bad" }
+        ]);
+        var panel = new FrontlinePanel(state, null);
+        var map = (Grid)panel.FindName("TowerMap");
+        var tiles = map.Children.OfType<CheckBox>().ToDictionary(c => (string)c.Tag);
+        string Text(string place) => string.Join(" ", ((StackPanel)tiles[place].Content).Children.OfType<TextBlock>().Select(t => t.Text));
+        Check(tiles.Count == 6 && map.ColumnDefinitions.Count == 9 && map.RowDefinitions.Count == 8 &&
+            Grid.GetColumn(tiles["11_6"]) == 8 && Grid.GetRow(tiles["11_6"]) == 5 &&
+            Grid.GetColumn(tiles["4_5"]) == 1 && Grid.GetRow(tiles["4_5"]) == 4, "tower map uses x columns, y rows, and keeps empty gaps");
+        Check(Text("4_5").Contains("哨塔 58级 升级中 → 77级") && Text("4_2").Contains("建造中") && Text("6_5").Contains("待结算") &&
+            Text("11_6").Contains("已建成") && tiles["11_6"].ToolTip.ToString()!.Contains("244 银币") &&
+            Text("7_8").Contains("已满级") && !tiles["7_8"].IsEnabled && Text("8_3").Contains("状态未知") && !tiles["8_3"].IsEnabled,
+            "tower map status, levels, prices and disabled tiles");
+        Check(((TextBlock)panel.FindName("MapHint")).Text.Contains("3 座仅在详细列表") &&
+            ((StackPanel)panel.FindName("Towers")).Children.Count == 9, "bad or oversized coordinates retained in list only");
+        foreach (var locked in new[] { new FrontlinePanel(state, "running"), new FrontlinePanel(state with { CanDispatch = false }, null) })
+            Check(((Grid)locked.FindName("TowerMap")).Children.OfType<CheckBox>().All(x => !x.IsEnabled), "locked map cannot select towers");
+        var empty = new FrontlinePanel(state with { Towers = [] }, null);
+        Check(((TextBlock)empty.FindName("MapHint")).Text.Contains("没有塔"), "empty map");
+    }
+
+    static void CheckFrontline(MainWindow window, DemoSession game)
+    {
+        CheckTowerMap();
+        var interaction = window.Dispatcher.InvokeAsync(() =>
+        {
+            var dialog = window.OwnedWindows.OfType<WorkspaceDialog>().Single(x => x.IsVisible);
+            try
+            {
+                var body = (ScrollViewer)((Border)dialog.FindName("Card")).Child;
+                var panel = (FrontlinePanel)body.Content;
+                Check(((TextBlock)panel.FindName("WolfInfo")).Text.Contains("2/20 波") &&
+                    ((TextBlock)panel.FindName("Workers")).Text == "暂无苦工", "frontline query shows waves and workers");
+                var tower = ((StackPanel)panel.FindName("Towers")).Children.OfType<CheckBox>().Single();
+                Check(tower.IsEnabled && tower.IsChecked == false && ((TextBlock)tower.Content).Text.Contains("哨塔"), "tower is never preselected");
+                var tile = ((Grid)panel.FindName("TowerMap")).Children.OfType<CheckBox>().Single();
+                Check(tile.IsVisible && tile.ActualWidth > 0 && !tower.IsVisible && tile.IsChecked == false, "tower map opens first");
+                var calls = game.Calls.Count;
+                var toggle = (System.Windows.Automation.Provider.IToggleProvider)new System.Windows.Automation.Peers.CheckBoxAutomationPeer(tile);
+                toggle.Toggle();
+                Check(tower.IsChecked == true && ((TextBlock)panel.FindName("SelectionCount")).Text == "已选 1 座", "map click selects matching list entry");
+                toggle.Toggle();
+                Check(tower.IsChecked == false, "second map click deselects");
+                ((RadioButton)panel.FindName("ListView")).IsChecked = true;
+                dialog.UpdateLayout();
+                Check(!tile.IsVisible && tower.IsVisible, "can switch to tower list");
+                tower.IsChecked = true;
+                ((RadioButton)panel.FindName("MapView")).IsChecked = true;
+                dialog.UpdateLayout();
+                Check(tile.IsVisible && tile.IsChecked == true, "list selection persists when switching views");
+                toggle.Toggle();
+                Check(game.Calls.Count == calls && panel.Plan == null && tower.IsChecked == false, "selection never queries or dispatches");
+                ((TextBox)panel.FindName("Budget")).Text = "100";
+                ((TextBox)panel.FindName("Target")).Text = "5";
+                ClickButton(panel, "Start");
+                Check(panel.Plan == null && ((TextBlock)panel.FindName("Hint")).Text.Contains("请勾选"), "no automation without selected towers");
+            }
+            finally { dialog.Close(); }
+        }, DispatcherPriority.ApplicationIdle);
+        ClickButton(window, "FrontlineButton");
+        Check(interaction.Task.IsCompleted, "verified frontline query opens dialog");
+        interaction.Task.GetAwaiter().GetResult();
+        Check(game.Calls.Contains("user.get_umap") && !game.Calls.Contains("umap.upgrade_building"), "status query does not upgrade");
+        var roster = game.CallAsync("user.get_slaves", null, default).Result;
+        var slaves = Data.Row(Data.Row(roster.Data).Get("slaves"));
+        slaves.Add("worker", Amf.Obj(("catch_time", roster.Now), ("work_time", roster.Now.AddMinutes(5)), ("power", 100)));
+        var start = window.Dispatcher.InvokeAsync(() =>
+        {
+            var dialog = window.OwnedWindows.OfType<WorkspaceDialog>().Single(x => x.IsVisible);
+            try
+            {
+                var panel = (FrontlinePanel)((ScrollViewer)((Border)dialog.FindName("Card")).Child).Content;
+                ((Grid)panel.FindName("TowerMap")).Children.OfType<CheckBox>().Single().IsChecked = true;
+                ((TextBox)panel.FindName("Target")).Text = "5";
+                ((TextBox)panel.FindName("Budget")).Text = "100";
+                var confirm = window.Dispatcher.InvokeAsync(() =>
+                {
+                    var prompt = dialog.OwnedWindows.OfType<WorkspaceDialog>().Single(x => x.IsVisible);
+                    try
+                    {
+                        var content = (StackPanel)((Border)prompt.FindName("Card")).Child;
+                        var accept = ((StackPanel)content.Children[1]).Children.OfType<Button>().Single(x => x.IsDefault);
+                        accept.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, accept));
+                    }
+                    finally { if (prompt.IsVisible) prompt.Close(); }
+                }, DispatcherPriority.ApplicationIdle);
+                ClickButton(panel, "Start");
+                Check(confirm.Task.IsCompletedSuccessfully && panel.Plan != null, "explicit budget confirmation required");
+            }
+            finally { if (dialog.IsVisible) dialog.Close(); }
+        }, DispatcherPriority.ApplicationIdle);
+        ClickButton(window, "FrontlineButton");
+        Check(start.Task.IsCompleted, "dispatch settings opened");
+        start.Task.GetAwaiter().GetResult();
+        var cancel = (Button)window.FindName("StopDispatchButton");
+        Check(cancel.IsVisible && !game.Calls.Contains("umap.upgrade_building"), "waiting plan can be stopped without a write");
+        ClickButton(window, "StopDispatchButton");
+        Check(!cancel.IsVisible, "stop removes the waiting plan");
+        slaves.Clear();
+    }
+
     static void CheckMinePicker(MainWindow window, ProfileStore store, Guid owner)
     {
         var addTask = ((Button)window.FindName("AddTaskButton")).ContextMenu.Items.OfType<MenuItem>()

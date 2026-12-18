@@ -315,6 +315,7 @@ public sealed class AccountSessions : IDisposable
     readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, (IGameSession Session, string Uid)> sessions = new();
     readonly object attachLock = new();
     public bool IsReady(Guid id, string uid) => sessions.TryGetValue(id, out var s) && s.Uid == uid && uid.Length > 0;
+    public bool IsCurrent(Guid id, string uid, IGameSession session) => sessions.TryGetValue(id, out var s) && s.Uid == uid && ReferenceEquals(s.Session, session);
     public async Task<(string Uid, string Name)> IdentifyAsync(IGameSession session, CancellationToken stop)
     {
         var row = Row((await session.CallAsync("user.get", null, stop)).Data); var uid = Id(row.Get("uid"));

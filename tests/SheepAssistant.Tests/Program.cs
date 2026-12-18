@@ -48,6 +48,7 @@ await Fails(() => rpc.CallAsync("user.get_umap", Obj(("uid", "b")), ct), "visit 
 Check(attempts == 1, "entering a friend's map must not retry");
 await VisitRewardChecks.RunAsync(config);
 await MineHelpChecks.RunAsync(config);
+await FrontlineChecks.RunAsync(config);
 using var badReceipt = new RpcSession(config, (bytes, method, attempt, _) =>
 {
     var req = Unpack(bytes);

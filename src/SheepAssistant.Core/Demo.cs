@@ -24,13 +24,17 @@ public sealed class DemoSession(string uid) : IGameSession
         {
             "sys.get_config" => Obj(("system_simple", Obj(("slave_full_time", 1000), ("slave_catch_time", 600), ("slave_friend_price", 7), ("slave_friend_free_price", .1),
                 ("bonus_fids_max_num", 10), ("bonus_fids_factor", new List<object?> { 500, 250 }))),
+                ("building", Obj(("tower", Obj(("shaota", Obj(("name", "哨塔"), ("lev_max", 100), ("price", new List<object?> { "gold", 100 }),
+                    ("build_cost", Obj(("a", 20), ("b", 2.543), ("c", .015))), ("build_val", Obj(("a", 75), ("b", 18), ("c", 10.343))))))))),
                 ("camp_system_simple", Obj(("create_mine_help_friends_num", 2), ("create_mine_help_max", 3)))),
-            "user.get" => args.TryGetValue("uid", out var f) ? Friend(Data.Id(f)) : Obj(("uid", uid), ("name", "离线角色"), ("gold", gold), ("slave_max", 3), ("visit_fids", spies.ToList()), ("bonus_fids", claims.ToList())),
+            "user.get" => args.TryGetValue("uid", out var f) ? Friend(Data.Id(f)) : Obj(("uid", uid), ("name", "离线角色"), ("mid", "m2"), ("power", 50), ("gold", gold), ("slave_max", 3), ("visit_fids", spies.ToList()), ("bonus_fids", claims.ToList())),
             "user.get_friends" => Obj(("friends", new[] { "a", "b", "c", "d" }.Select(x => (object?)Friend(x)).ToList())),
             "user.get_slaves" => Obj(("slaves", slaves)),
             "user.get_camp" => args.TryGetValue("uid", out var campUid)
                 ? Obj(("uid", Data.Id(campUid)), ("mine", DemoMine(Data.Id(campUid))))
                 : Obj(("uid", uid), ("records", Obj(("mine_help_friends_list", mineHelped.ToList())))),
+            "user.get_umap" when args.Count == 0 => Obj(("umid", uid + "_m2"), ("status", 0), ("wolf_time", now.AddMinutes(-50)),
+                ("wolf_cycle", 24), ("wolf_max", 20), ("buildings", Obj(("1_2", Obj(("btype", "tower"), ("bid", "shaota"), ("lev", 3)))))),
             "user.get_umap" => EnterMap(Data.Id(args.Get("uid"))),
             "user.catch_slave" => Hire(Data.Id(args.Get("slave_id"))),
             "user.visit_friend" => Visit(Data.Id(args.Get("fid"))),
@@ -69,7 +73,7 @@ public sealed class DemoSession(string uid) : IGameSession
         if (slaves.Count >= 3 || slaves.ContainsKey(id)) throw new InvalidOperationException("模拟雇佣失败");
         var f = Friend(id); var cost = (long)Math.Floor((7 + Data.Number(f.Get("level"))) * Data.Number(f.Get("power")) * (id == "b" ? 1 : .1) + .5);
         if (cost > gold) throw new InvalidOperationException("模拟银币不足");
-        gold -= cost; slaves.Add(id, Obj(("time", now))); return Obj(("slaves", slaves));
+        gold -= cost; slaves.Add(id, Obj(("catch_time", now), ("work_time", now), ("slave_name", f.Get("name")), ("power", f.Get("power")))); return Obj(("slaves", slaves));
     }
     object Visit(string id)
     {

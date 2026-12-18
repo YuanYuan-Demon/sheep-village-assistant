@@ -65,13 +65,18 @@ public sealed class RpcSession(GatewayConfig config, Func<byte[], string, int, C
 {
     static readonly HashSet<string> Reads = ["sys.get_config", "user.get", "user.get_friends", "user.get_slaves", "user.get_camp"];
     // Loading a friend's map may credit the daily visit bonus. Never replay an ambiguous visit.
-    static readonly HashSet<string> Writes = ["user.catch_slave", "user.visit_friend", "user.get_umap", "camp.help_create_mine"];
+    static readonly HashSet<string> Writes = ["user.catch_slave", "user.visit_friend", "user.get_umap", "camp.help_create_mine", "umap.upgrade_building"];
     readonly SemaphoreSlim gate = new(1, 1);
     long seq;
     long? lastLookupStart;
     public async Task<Reply> CallAsync(string method, Dictionary<string, object?>? args, CancellationToken stop)
     {
-        if (!Reads.Contains(method) && !Writes.Contains(method)) throw new InvalidOperationException("未知 RPC");
+        bool read = Reads.Contains(method) || (method == "user.get_umap" && args == null);
+        if (!read && !Writes.Contains(method)) throw new InvalidOperationException("未知 RPC");
+        if (method == "umap.upgrade_building" && (args == null || args.Count != 3 || Data.Id(args.Get("place")).Length == 0 ||
+            Data.Number(args.Get("rise_lev")) != 1 || args.Get("slave_ids") is not string[] team || team.Length is < 1 or > 3 ||
+            team.Any(string.IsNullOrWhiteSpace) || team.Distinct(StringComparer.Ordinal).Count() != team.Length))
+            throw new InvalidDataException("升级目标或苦工组合无效，未派工");
         await gate.WaitAsync(stop);
         try
         {
@@ -96,13 +101,17 @@ public sealed class RpcSession(GatewayConfig config, Func<byte[], string, int, C
                     // Once a mutation is dispatched, let its receipt finish even when stop is requested.
                     lastLookupStart = null;
                     long sentAt = Environment.TickCount64;
-                    var bytes = await send(packet, method, attempt, Writes.Contains(method) ? CancellationToken.None : stop);
+                    var bytes = await send(packet, method, attempt, read ? stop : CancellationToken.None);
                     var r = Unpack(bytes); var row = Data.Row(r.Value); var rp = Data.Row(row.Get("params"));
                     if (r.Target != id + "/onResult" || !Equals(row.Get("method"), method) || !Equals(rp.Get("actionID"), action))
                         throw new InvalidDataException("回执与请求不匹配");
                     foreach (var k in new[] { "uid", "fid", "slave_id" })
                         if (p.ContainsKey(k) && (rp.ContainsKey(k) || k == "fid" || method is "user.get_umap" or "user.get_camp") &&
                             Data.Id(rp.Get(k)) != Data.Id(p[k])) throw new InvalidDataException("回执目标不匹配");
+                    if (method == "umap.upgrade_building" &&
+                        (!Equals(p.Get("place"), rp.Get("place")) || Data.Number(rp.Get("rise_lev")) != 1 ||
+                         p.Get("slave_ids") is not string[] workers || !Data.Array(rp.Get("slave_ids")).Select(Data.Id).SequenceEqual(workers)))
+                        throw new InvalidDataException("升级回执与派工目标不匹配");
                     var code = Data.Number(row.Get("return_code"));
                     if (method == "user.get_umap" && code == 504) throw new ReadFailure("地图返回 504");
                     if (code != 0 || row.Get("server_now") is not DateTimeOffset now || row.Get("data") is null or false)
@@ -110,9 +119,9 @@ public sealed class RpcSession(GatewayConfig config, Func<byte[], string, int, C
                     if (lookup) lastLookupStart = sentAt;
                     return new(row.Get("data"), now);
                 }
-                catch (ReadFailure) when (Reads.Contains(method) && attempt == 1) { await Task.Delay(delayMs, stop); }
-                catch (OperationCanceledException) when (stop.IsCancellationRequested && Reads.Contains(method)) { throw; }
-                catch (Exception) when (Writes.Contains(method)) { throw new InvalidOperationException(method + " 写入回执异常，请核对游戏状态，未自动重试"); }
+                catch (ReadFailure) when (read && attempt == 1) { await Task.Delay(delayMs, stop); }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested && read) { throw; }
+                catch (Exception) when (!read) { throw new InvalidOperationException(method + " 写入回执异常，请核对游戏状态，未自动重试"); }
             }
         }
         finally { gate.Release(); }
