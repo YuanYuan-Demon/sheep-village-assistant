@@ -26,11 +26,15 @@ public partial class TaskEditor : UserControl
         TaskName.Text = task.Name;
         Kind.ItemsSource = TaskRegistry.Default.All;
         Kind.SelectedValue = task.Kind;
-        foreach (var choice in Enum.GetValues<Core.Strategy>())
-            Strategy.Items.Add(new ComboBoxItem { Tag = choice, Content = TaskValueConverter.StrategyTitle(choice), ToolTip = TaskLabels.Name(choice) });
+        foreach (var order in Enum.GetValues<HireOrder>())
+            Strategy.Items.Add(new ComboBoxItem { Tag = order, Content = TaskLabels.Name(order) + "优先" });
+        foreach (var price in Enum.GetValues<HirePrice>())
+            Price.Items.Add(new ComboBoxItem { Tag = price, Content = TaskLabels.Name(price) });
         var o = task.Options;
-        Strategy.SelectedValue = o.Strategy;
-        Budget.Text = o.Budget.ToString(CultureInfo.InvariantCulture);
+        Strategy.SelectedValue = o.Order;
+        Price.SelectedValue = o.Price;
+        HireMode.SelectedIndex = o.FillToTarget ? 1 : 0;
+        Budget.Text = o.Budget?.ToString(CultureInfo.InvariantCulture) ?? "";
         Reserve.Text = o.Reserve.ToString(CultureInfo.InvariantCulture);
         MinPower.Text = o.MinPower.ToString(CultureInfo.InvariantCulture);
         MaxHires.Text = o.MaxHires.ToString(CultureInfo.InvariantCulture);
@@ -39,10 +43,12 @@ public partial class TaskEditor : UserControl
         SkipFriendMap.Click += (_, _) => Changed();
         MineMode.SelectedIndex = o.MineWhitelistOnly ? 1 : 0;
         MineFriendUids.Text = o.MineFriendUids ?? "";
-        if (task.Kind == TaskKind.MineHelp) UpdateMineHint();
+        ShowHint(task.Kind);
         AddHandler(TextBox.TextChangedEvent, new TextChangedEventHandler((_, _) => Changed()));
         Kind.SelectionChanged += (_, _) => Changed();
         Strategy.SelectionChanged += (_, _) => Changed();
+        Price.SelectionChanged += (_, _) => Changed();
+        HireMode.SelectionChanged += (_, _) => { Changed(); ShowHint(TaskKind.Workers); };
         MineMode.SelectionChanged += (_, _) => { Changed(); UpdateMineHint(); };
     }
 
@@ -58,8 +64,8 @@ public partial class TaskEditor : UserControl
         bool compact = e.NewSize.Height < 232;
         int gap = compact ? 3 : 11;
         TaskFields.Margin = new Thickness(0, 0, 0, gap);
-        SilverFields.Margin = new Thickness(0, gap, 0, 0);
-        foreach (var field in new Control[] { Kind, TaskName, Strategy, MinPower, MaxHires, Budget, Reserve, MaxWolves, MineMode })
+        WorkerGap.Height = new GridLength(gap);
+        foreach (var field in new Control[] { Kind, TaskName, Strategy, Price, HireMode, MinPower, MaxHires, Budget, Reserve, MaxWolves, MineMode })
             field.Height = compact ? 28 : 36;
     }
 
@@ -81,7 +87,9 @@ public partial class TaskEditor : UserControl
         Hint.Foreground = (Brush)FindResource("Quiet");
         Hint.Text = kind switch
         {
-            TaskKind.Workers => "预算和次数上限仅适用于本任务",
+            TaskKind.Workers => HireMode.SelectedIndex == 1
+                ? "设置自动保存。每次预算重算，只补缺额，已达标就跳过。"
+                : "设置自动保存。每次运行重新计算预算和新增名额。",
             TaskKind.Wolves => "只处理好友名单中的间谍狼",
             TaskKind.VisitRewards => "预览只估算奖励，不进入好友地图",
             _ => ""
@@ -122,7 +130,8 @@ public partial class TaskEditor : UserControl
         }
         try
         {
-            if (Kind.SelectedValue is not TaskKind kind || (kind == TaskKind.Workers && Strategy.SelectedValue == null))
+            if (Kind.SelectedValue is not TaskKind kind || (kind == TaskKind.Workers &&
+                (Strategy.SelectedValue == null || Price.SelectedValue == null || HireMode.SelectedIndex < 0)))
             {
                 Hint.Foreground = Brushes.IndianRed;
                 Hint.Text = "请选择有效的任务类型和策略";
@@ -131,11 +140,13 @@ public partial class TaskEditor : UserControl
             var options = Original.Options with { SkipFriendMap = SkipFriendMap.IsChecked == true };
             if (kind == TaskKind.Workers)
             {
-                options.Strategy = (Core.Strategy)Strategy.SelectedValue;
-                options.Budget = Number(Budget,"预算");
+                options.Order = (HireOrder)Strategy.SelectedValue;
+                options.Price = (HirePrice)Price.SelectedValue;
+                options.FillToTarget = HireMode.SelectedIndex == 1;
+                options.Budget = string.IsNullOrWhiteSpace(Budget.Text) ? null : Number(Budget,"预算");
                 options.Reserve = Number(Reserve,"预留");
                 options.MinPower = Number(MinPower,"最低力量");
-                options.MaxHires = (int)Number(MaxHires,"最大雇佣",int.MaxValue);
+                options.MaxHires = (int)Number(MaxHires,"抓取数量",int.MaxValue);
             }
             else if (kind == TaskKind.Wolves) options.MaxWolves = (int)Number(MaxWolves,"最大敲狼",int.MaxValue);
             else if (kind == TaskKind.MineHelp)

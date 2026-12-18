@@ -24,8 +24,8 @@ static class Program
             var configPath = Path.Combine(dir,"profiles.json");
             Directory.CreateDirectory(dir);
             File.WriteAllText(configPath, """
-                [{"Tasks":[{"Kind":2},{"Kind":0,"Enabled":false,"Options":{"Budget":345,"MaxWolves":7}},
-                            {"Kind":1},{"Kind":0}]}]
+                [{"Tasks":[{"Kind":2},{"Kind":0,"Enabled":false,"Options":{"Budget":345,"MaxWolves":7,"Strategy":2}},
+                            {"Kind":1,"Options":{"Strategy":3}},{"Kind":0,"Options":{"Strategy":1}}]}]
                 """);
             var migrated = store.Load().Single();
             var tasksAfter = migrated.Tasks;
@@ -34,7 +34,11 @@ static class Program
             Check(tasksAfter[1].Options.Budget == 345 && tasksAfter[2].Options.MaxWolves == 7 &&
                 !ReferenceEquals(tasksAfter[1].Options,tasksAfter[2].Options) && tasksAfter.Select(t => t.Id).Distinct().Count() == 6,
                 "independent settings and ids after migration");
+            Check(tasksAfter[1].Options is { Order: HireOrder.LowLevel, Price: HirePrice.AllowFull, FillToTarget: false } &&
+                tasksAfter[3].Options is { Order: HireOrder.HighLevel, Price: HirePrice.OneTenthOnly } &&
+                tasksAfter[4].Options is { Order: HireOrder.HighLevel, Price: HirePrice.AllowFull }, "legacy strategy migration");
             store.Save([migrated]);
+            Check(!File.ReadAllText(configPath).Contains("\"Strategy\""), "only independent hiring choices are saved");
             Check(store.Load().Single().Tasks.SequenceEqual(tasksAfter), "migration preserves ids on reload and does not expand twice");
             var profile = new AccountProfile { Name = "测试", Username = "test", ExpectedUid = "uid", Tasks = [new() { Kind = TaskKind.Wolves }, new() { Kind = TaskKind.Workers, Enabled = false }] };
             store.Save([profile]); var p = store.Load().Single();
@@ -242,7 +246,21 @@ static class Program
             main.Height = main.MinHeight;
             main.UpdateLayout();
             app.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => { }));
-            var budgetBox = (TextBox)((TaskEditor)pane.Content).FindName("Budget");
+            var workerEditor = (TaskEditor)pane.Content;
+            var budgetBox = (TextBox)workerEditor.FindName("Budget");
+            Check(budgetBox.Text == "" && ((TextBlock)workerEditor.FindName("Hint")).Text.Contains("自动保存"), "blank worker budget and persistence hint");
+            ((ComboBox)workerEditor.FindName("Strategy")).SelectedValue = HireOrder.LowLevel;
+            ((ComboBox)workerEditor.FindName("Price")).SelectedValue = HirePrice.Discounted;
+            ((ComboBox)workerEditor.FindName("HireMode")).SelectedIndex = 1;
+            WaitForAutoSave(main);
+            Check(store.Load()[0].Tasks[1].Options is { Order: HireOrder.LowLevel, Price: HirePrice.Discounted, FillToTarget: true, Budget: null },
+                "independent worker settings auto-save without typing");
+            budgetBox.Text = "0";
+            WaitForAutoSave(main);
+            Check(store.Load()[0].Tasks[1].Options.Budget == 0, "explicit zero worker budget is retained");
+            budgetBox.Clear();
+            WaitForAutoSave(main);
+            Check(store.Load()[0].Tasks[1].Options.Budget == null, "clearing a saved budget restores unlimited");
             Check(budgetBox.IsVisible && budgetBox.ActualWidth > 100 && ((Button)main.FindName("AddTaskButton")).IsVisible,
                 "compact window keeps settings and task controls available");
             main.Width = 1320;
@@ -594,9 +612,86 @@ static class Program
         Check(((TextBlock)empty.FindName("MapHint")).Text.Contains("没有塔"), "empty map");
     }
 
+    static void CheckSingleDispatch(MainWindow window)
+    {
+        using var mock = new DemoSession("test");
+        var roster = mock.CallAsync("user.get_slaves", null, default).Result;
+        var people = Data.Row(Data.Row(roster.Data).Get("slaves"));
+        foreach (var name in new[] { "甲", "乙", "丙" })
+            people[name] = Amf.Obj(("slave_name", name), ("catch_time", roster.Now), ("work_time", name == "丙" ? roster.Now.AddHours(1) : null), ("power", 100), ("lev", 12));
+        var original = Frontline.ReadAsync(mock, "test", default).Result;
+        var state = original with { Towers = [original.Towers.Single(), original.Towers.Single() with { Place = "3_4" }] };
+        var count = mock.Calls.Count;
+        var panel = new FrontlinePanel(state, null);
+        var dialog = new WorkspaceDialog { Owner = window, Width = 870 };
+        ((Border)dialog.FindName("Card")).Child = panel;
+        var interaction = window.Dispatcher.InvokeAsync(() =>
+        {
+            try
+            {
+                foreach (var tile in ((Grid)panel.FindName("TowerMap")).Children.OfType<CheckBox>()) tile.IsChecked = true;
+                var edit = window.Dispatcher.InvokeAsync(() =>
+                {
+                    var settings = dialog.OwnedWindows.OfType<WorkspaceDialog>().Single(x => x.IsVisible);
+                    try
+                    {
+                        var editor = (SingleDispatchPanel)((Border)settings.FindName("Card")).Child;
+                        var cards = ((StackPanel)editor.FindName("Rows")).Children.OfType<Border>().Select(b => (StackPanel)b.Child).ToArray();
+                        var first = cards[0].Children.OfType<CheckBox>().ToArray();
+                        var second = cards[1].Children.OfType<CheckBox>().ToArray();
+                        var submit = (Button)editor.FindName("Submit");
+                        Check(!submit.IsEnabled && first.Length == 2 && second.Length == 2 && first.All(c => c.IsChecked == false), "no default workers; busy worker excluded");
+                        first[0].IsChecked = true;
+                        Check(!second[0].IsEnabled && !submit.IsEnabled, "worker cannot be assigned to two towers");
+                        first[0].IsChecked = false;
+                        Check(second[0].IsEnabled, "unchecking releases worker");
+                        first[1].IsChecked = true;
+                        second[0].IsChecked = true;
+                        var levels = ((DockPanel)cards[0].Children[0]).Children.OfType<TextBox>().Single();
+                        levels.Text = "5";
+                        Check(!submit.IsEnabled && cards[0].Children.OfType<TextBlock>().Single().Text.Contains("最多升 4 级"), "per-worker cap");
+                        levels.Text = "3";
+                        var reserve = (TextBox)editor.FindName("Reserve");
+                        reserve.Text = "20000";
+                        Check(!submit.IsEnabled, "manual reserve");
+                        reserve.Text = "100";
+                        Check(submit.IsEnabled && cards[0].Children.OfType<TextBlock>().Single().Text.Contains("3 → 6 级") && editor.Plan == null, "preview before confirmation");
+                        foreach (var accept in new[] { false, true })
+                        {
+                            var prompt = window.Dispatcher.InvokeAsync(() =>
+                            {
+                                var confirm = settings.OwnedWindows.OfType<WorkspaceDialog>().Single(x => x.IsVisible);
+                                try
+                                {
+                                    if (!accept) return;
+                                    var content = (StackPanel)((Border)confirm.FindName("Card")).Child;
+                                    var ok = ((StackPanel)content.Children[1]).Children.OfType<Button>().Single(x => x.IsDefault);
+                                    ok.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, ok));
+                                }
+                                finally { if (confirm.IsVisible) confirm.Close(); }
+                            }, DispatcherPriority.ApplicationIdle);
+                            ClickButton(editor, "Submit");
+                            Check(prompt.Task.IsCompletedSuccessfully && (editor.Plan != null) == accept, "manual explicit confirmation");
+                        }
+                    }
+                    finally { if (settings.IsVisible) settings.Close(); }
+                }, DispatcherPriority.ApplicationIdle);
+                ClickButton(panel, "Manual");
+                Check(edit.Task.IsCompleted, "manual editor opened");
+                edit.Task.GetAwaiter().GetResult();
+            }
+            finally { if (dialog.IsVisible) dialog.Close(); }
+        }, DispatcherPriority.ApplicationIdle);
+        var accepted = dialog.ShowDialog();
+        interaction.Task.GetAwaiter().GetResult();
+        Check(accepted == true && panel.Plan == null && panel.Once?.Count == 2 && panel.Once.Summary.Contains("[1_2] 3 → 6 级，派出 乙") &&
+            panel.Once.Summary.Contains("[3_4] 3 → 4 级，派出 甲") && mock.Calls.Count == count, "separate manual plan, no scheduler or requests from editor");
+    }
+
     static void CheckFrontline(MainWindow window, DemoSession game)
     {
         CheckTowerMap();
+        CheckSingleDispatch(window);
         var interaction = window.Dispatcher.InvokeAsync(() =>
         {
             var dialog = window.OwnedWindows.OfType<WorkspaceDialog>().Single(x => x.IsVisible);
@@ -623,6 +718,9 @@ static class Program
                 ((RadioButton)panel.FindName("MapView")).IsChecked = true;
                 dialog.UpdateLayout();
                 Check(tile.IsVisible && tile.IsChecked == true, "list selection persists when switching views");
+                ClickButton(panel, "Manual");
+                Check(panel.Once == null && ((TextBlock)panel.FindName("Hint")).Text.Contains("0 名可用苦工"), "no manual order when nobody available");
+                ((Expander)panel.FindName("AutoSettings")).IsExpanded = true;
                 toggle.Toggle();
                 Check(game.Calls.Count == calls && panel.Plan == null && tower.IsChecked == false, "selection never queries or dispatches");
                 ((TextBox)panel.FindName("Budget")).Text = "100";
@@ -646,8 +744,9 @@ static class Program
             {
                 var panel = (FrontlinePanel)((ScrollViewer)((Border)dialog.FindName("Card")).Child).Content;
                 ((Grid)panel.FindName("TowerMap")).Children.OfType<CheckBox>().Single().IsChecked = true;
+                ((Expander)panel.FindName("AutoSettings")).IsExpanded = true;
                 ((TextBox)panel.FindName("Target")).Text = "5";
-                ((TextBox)panel.FindName("Budget")).Text = "100";
+                Check(((TextBox)panel.FindName("Budget")).Text == "", "auto dispatch budget defaults to blank");
                 var confirm = window.Dispatcher.InvokeAsync(() =>
                 {
                     var prompt = dialog.OwnedWindows.OfType<WorkspaceDialog>().Single(x => x.IsVisible);
@@ -660,7 +759,7 @@ static class Program
                     finally { if (prompt.IsVisible) prompt.Close(); }
                 }, DispatcherPriority.ApplicationIdle);
                 ClickButton(panel, "Start");
-                Check(confirm.Task.IsCompletedSuccessfully && panel.Plan != null, "explicit budget confirmation required");
+                Check(confirm.Task.IsCompletedSuccessfully && panel.Plan is { Remaining: null, BudgetText: "无上限" }, "blank dispatch budget still requires confirmation");
             }
             finally { if (dialog.IsVisible) dialog.Close(); }
         }, DispatcherPriority.ApplicationIdle);

@@ -22,7 +22,7 @@ public sealed class DemoSession(string uid) : IGameSession
         stop.ThrowIfCancellationRequested(); Calls.Add(method); args ??= Obj();
         object? data = method switch
         {
-            "sys.get_config" => Obj(("system_simple", Obj(("slave_full_time", 1000), ("slave_catch_time", 600), ("slave_friend_price", 7), ("slave_friend_free_price", .1),
+            "sys.get_config" => Obj(("system_simple", Obj(("slave_full_time", 1000), ("slave_build_max", Obj(("a", 4), ("b", 1))), ("slave_catch_time", 600), ("slave_friend_price", 7), ("slave_friend_free_price", .1),
                 ("bonus_fids_max_num", 10), ("bonus_fids_factor", new List<object?> { 500, 250 }))),
                 ("building", Obj(("tower", Obj(("shaota", Obj(("name", "哨塔"), ("lev_max", 100), ("price", new List<object?> { "gold", 100 }),
                     ("build_cost", Obj(("a", 20), ("b", 2.543), ("c", .015))), ("build_val", Obj(("a", 75), ("b", 18), ("c", 10.343))))))))),

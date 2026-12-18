@@ -22,8 +22,8 @@ public partial class MainWindow
         try { visible = store.LoadOverview(); }
         catch { Log("总览显示设置读取失败，已显示全部参数。"); }
         foreach (var (header, key, width) in new[] {
-            ("雇佣策略", "Strategy", 2.15), ("预算", "Budget", 1.15), ("预留", "Reserve", 1.05),
-            ("最低力量", "MinPower", 1.16), ("最大雇佣", "MaxHires", 1.16), ("最大敲狼", "MaxWolves", 1.16) })
+            ("顺序与价格", "Strategy", 2.15), ("预算", "Budget", 1.15), ("预留", "Reserve", 1.05),
+            ("最低力量", "MinPower", 1.16), ("抓取数量", "MaxHires", 1.16), ("最大敲狼", "MaxWolves", 1.16) })
         {
             var column = new DataGridTextColumn
             {

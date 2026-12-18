@@ -9,7 +9,7 @@ static class FrontlineChecks
 
     public static async Task RunAsync(GatewayConfig config)
     {
-        foreach (var mode in new[] { "continue", "budget", "reserve", "expired", "no-power", "busy", "wrong-map", "wrong-owner",
+        foreach (var mode in new[] { "continue", "unlimited", "budget", "reserve", "expired", "no-power", "busy", "wrong-map", "wrong-owner",
             "wrong-tower", "wrong-place", "wrong-team", "wrong-cost", "missing-time", "lost", "unconfirmed", "cancel", "cancel-after" })
         {
             var now = Start;
@@ -80,7 +80,8 @@ static class FrontlineChecks
             var finish = shifted.EstimateLocal(shifted.Now.AddSeconds(523));
             Check(finish.ToOffset(local.Offset).ToString("HH:mm:ss") == "11:01:15" && finish - local == TimeSpan.FromSeconds(523),
                 "game clock offset must not add eight hours to local completion times");
-            var plan = new TowerDispatch(state, ["1_2"], 3, mode == "budget" ? 24 : 53, mode == "reserve" ? 980 : 0, 3);
+            long? budget = mode switch { "unlimited" or "reserve" => null, "budget" => 24, _ => 53 };
+            var plan = new TowerDispatch(state, ["1_2"], 3, budget, mode == "reserve" ? 980 : 0, 3);
             active = true;
             if (mode == "continue")
             {
@@ -91,13 +92,14 @@ static class FrontlineChecks
             try
             {
                 var result = await plan.StepAsync(session, stop.Token);
-                if (mode == "continue")
+                if (mode is "continue" or "unlimited")
                 {
-                    Check(result.CheckAfter != null && writes == 1 && plan.Remaining == 28, "first confirmed upgrade deducts budget");
+                    Check(result.CheckAfter != null && writes == 1 && plan.Remaining == budget - 25, "first confirmed upgrade deducts budget");
+                    Check(result.Message.Contains("无上限") == (budget == null), "explicit unlimited budget status");
                     Check((await plan.StepAsync(session, default)).CheckAfter != null && writes == 1, "don't place a duplicate upgrade while busy");
                     now = Start.AddMinutes(30); completed = true; level++;
                     Check((await Frontline.ReadAsync(session, "me", default)).Wolves.Contains("3/3 波，当前波 2 只，已满"), "wolf cap");
-                    Check((await plan.StepAsync(session, default)).CheckAfter == null && writes == 2 && plan.Remaining == 0 && level == 3, "continue on completion and stop at cap");
+                    Check((await plan.StepAsync(session, default)).CheckAfter == null && writes == 2 && plan.Remaining == budget - 53 && level == 3, "continue on completion and stop at cap");
                 }
                 else Check(mode is "budget" or "reserve" or "expired" or "no-power" or "busy" or "wrong-map" or "wrong-tower", "must fail: " + mode);
             }
@@ -109,7 +111,7 @@ static class FrontlineChecks
             catch (InvalidOperationException) { }
             var expected = mode switch
             {
-                "continue" => 2,
+                "continue" or "unlimited" => 2,
                 "wrong-place" or "wrong-team" or "lost" or "unconfirmed" or "wrong-cost" or "missing-time" or "cancel-after" => 1,
                 _ => 0
             };

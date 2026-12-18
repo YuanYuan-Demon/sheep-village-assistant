@@ -20,6 +20,35 @@ static class TaskParity
             await scenario.Run(new() { Strategy = strategy, Budget=20000,MinPower=0 },TaskKind.Workers);
             Check(scenario.Hired.SequenceEqual(expected),"strategy order "+strategy);
         }
+        using (var scenario = new Scenario { Slots = 8, Hired = ["existing1", "existing2"] })
+        {
+            var fill = new TaskOptions { FillToTarget = true, MaxHires = 3, Order = HireOrder.LowLevel };
+            var preview = await scenario.Run(fill, execute:false);
+            Check(preview.Hires == 1 && scenario.Hired.Count == 2, "preview fills only the gap");
+            Check((await scenario.Run(fill)).Hires == 1 && scenario.Hired.Last() == "d", "low level first without full price");
+            scenario.AfterList = () => throw new Exception("no friend list when at or above target");
+            Check((await scenario.Run(fill)).Hires == 0 && (await scenario.Run(fill with { MaxHires = 2 })).Hires == 0,
+                "repeated fill skips at or above target without releasing anyone");
+            scenario.AfterList = null;
+            var add = await scenario.Run(fill with { FillToTarget = false, MinPower = 0, Price = HirePrice.AllowFull });
+            Check(add.Hires == 3 && add.Silver > 6000 && scenario.Hired.Count == 6, "incremental count and blank budget");
+        }
+        using (var scenario = new Scenario { Slots = 2, Rate = .75 })
+        {
+            scenario.Friends["d"]["power"] = 115;
+            var fill = new TaskOptions { FillToTarget = true, MaxHires = 3, Order = HireOrder.HighPower, Price = HirePrice.Discounted };
+            Check((await scenario.Run(fill)).Hires == 2 && scenario.Hired.SequenceEqual(["d", "a"]),
+                "power first, any discount, no full price takeover, capped by game capacity");
+            scenario.Hired.Clear();
+            scenario.Rate = 1;
+            Check((await scenario.Run(fill)).Hires == 0, "discounts exclude ordinary full price too");
+        }
+        using (var scenario = new Scenario { Slots = 8 })
+        {
+            scenario.OnMap = _ => scenario.Hired.Add("concurrent");
+            Check((await scenario.Run(new() { FillToTarget = true, MaxHires = 2 })).Hires == 1 && scenario.Hired.Count == 2,
+                "stop at target if the receipt includes another new worker");
+        }
         using (var scenario = new Scenario())
         {
             var waiting = new TaskCompletionSource<Reply>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -118,6 +147,13 @@ static class TaskParity
             var r=await scenario.Run(opt);
             Check(r.Hires==1 && r.Silver==690 && r.Wolves==0 && scenario.Hired.Single()=="d","budget and reserve");
             Check(scenario.FriendReads == 2, "even without catch_by, skip profiles above budget at the cheapest rate");
+        }
+        using (var scenario = new Scenario { Slots = 5 })
+        {
+            scenario.Hired.AddRange(["existing1", "existing2"]);
+            scenario.AfterList = () => scenario.Hired.Add("arrived-during-scan");
+            var r = await scenario.Run(new() { FillToTarget = true, MaxHires = 3, SkipFriendMap = true });
+            Check(r.Hires == 0 && scenario.Hired.Count == 3, "recheck stock before hiring if roster changed during scan");
         }
         using (var scenario = new Scenario { Rate=.2 })
         {

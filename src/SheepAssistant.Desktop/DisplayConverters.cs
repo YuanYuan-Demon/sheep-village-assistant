@@ -23,12 +23,6 @@ public sealed class AccountStateConverter : IMultiValueConverter
 
 public sealed class TaskValueConverter : IValueConverter
 {
-    public static string StrategyTitle(Strategy strategy) => strategy switch
-    {
-        Strategy.HighLevel => "高等级 · 可全价",
-        Strategy.LowLevel => "低等级 · 可全价",
-        _ => TaskLabels.Name(strategy)
-    };
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
     {
         if (value is not TaskSpec task) return "";
@@ -39,11 +33,11 @@ public sealed class TaskValueConverter : IValueConverter
             "Kind" => TaskLabels.Name(task.Kind),
             "MaxWolves" => task.Kind == TaskKind.Wolves ? o.MaxWolves.ToString() : "—",
             _ when task.Kind != TaskKind.Workers => "—",
-            "Strategy" => StrategyTitle(o.Strategy),
-            "Budget" => o.Budget.ToString("N0", CultureInfo.InvariantCulture),
+            "Strategy" => $"{TaskLabels.Name(o.Order)} · {TaskLabels.Name(o.Price)}",
+            "Budget" => o.Budget?.ToString("N0", CultureInfo.InvariantCulture) ?? "无上限",
             "Reserve" => o.Reserve.ToString("N0", CultureInfo.InvariantCulture),
             "MinPower" => o.MinPower.ToString(),
-            "MaxHires" => o.MaxHires.ToString(),
+            "MaxHires" => o.FillToTarget ? $"补至 {o.MaxHires}" : $"新增 {o.MaxHires}",
             _ => ""
         };
     }

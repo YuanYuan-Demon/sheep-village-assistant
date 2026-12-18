@@ -6,10 +6,25 @@ namespace SheepAssistant.Core;
 // Value 0 is reserved for importing old profiles.
 public enum TaskKind { Workers = 1, Wolves = 2, VisitRewards = 3, MineHelp = 4 }
 public enum Strategy { HighLevel = 1, LowLevel = 2, DiscountOnly = 3 }
+public enum HireOrder { HighLevel, LowLevel, HighPower }
+public enum HirePrice { OneTenthOnly, Discounted, AllowFull }
 public sealed record TaskOptions
 {
-    public Strategy Strategy { get; set; } = Strategy.DiscountOnly;
-    public long Budget { get; set; } = 6000;
+    // Read old profiles without writing the combined strategy back on save.
+    public Strategy Strategy
+    {
+        init => (Order, Price) = value switch
+        {
+            Strategy.HighLevel => (HireOrder.HighLevel, HirePrice.AllowFull),
+            Strategy.LowLevel => (HireOrder.LowLevel, HirePrice.AllowFull),
+            Strategy.DiscountOnly => (HireOrder.HighLevel, HirePrice.OneTenthOnly),
+            _ => throw new InvalidDataException("未知雇佣策略")
+        };
+    }
+    public HireOrder Order { get; set; } = HireOrder.HighLevel;
+    public HirePrice Price { get; set; } = HirePrice.OneTenthOnly;
+    public bool FillToTarget { get; set; }
+    public long? Budget { get; set; }
     public long Reserve { get; set; }
     public long MinPower { get; set; } = 100;
     public int MaxHires { get; set; } = 3;
@@ -29,7 +44,7 @@ public sealed record TaskOptions
     }
     public void Validate()
     {
-        if (!Enum.IsDefined(Strategy) || Budget < 0 || Reserve < 0 || MinPower < 0 || MaxHires < 0 || MaxWolves < 0)
+        if (!Enum.IsDefined(Order) || !Enum.IsDefined(Price) || Budget < 0 || Reserve < 0 || MinPower < 0 || MaxHires < 0 || MaxWolves < 0)
             throw new InvalidDataException("任务参数必须为有效的非负数");
     }
 }
@@ -110,7 +125,7 @@ public static class FriendTasks
             if (minutes < config.Grab) return (true, null);
             if (minutes < config.Full)
             {
-                if (opt.Strategy == Strategy.DiscountOnly || master == owner) return (true, null);
+                if (opt.Price != HirePrice.AllowFull || master == owner) return (true, null);
                 if (!allowed) return (false, null);
                 takeover = true;
             }
@@ -120,11 +135,18 @@ public static class FriendTasks
                 if (cold > now) return (true, null);
             }
         }
-        if (opt.Strategy == Strategy.DiscountOnly && config.Rate != 0.1) return (true, null);
+        if (!AcceptsRate(opt.Price, config.Rate)) return (true, null);
         if (level < 1 || power < 1 || !double.IsFinite(price) || price > 9007199254740991d) return (false, null);
         var rate = takeover ? 1 : config.Rate;
         return (true, new(level, power, takeover, rate, (long)Math.Floor(price * rate + 0.5)));
     }
+    static bool AcceptsRate(HirePrice price, double rate) => price switch
+    {
+        HirePrice.OneTenthOnly => rate == 0.1,
+        HirePrice.Discounted => rate < 1,
+        HirePrice.AllowFull => true,
+        _ => false
+    };
     static HashSet<string> Owned(object? data)
     {
         var row = Row(data); if (!row.ContainsKey("slaves")) throw new InvalidDataException("缺少苦工名单");
@@ -171,15 +193,26 @@ public static class FriendTasks
         long funds = 0, slots = 0, limit = 0; HashSet<string> roster = [];
         if (worker)
         {
-            config = ParseRules((await Call("sys.get_config")).Data);
             var gold = Number(self.Get("gold")); limit = Number(self.Get("slave_max"));
             if (gold < 0 || limit < 0) throw new InvalidDataException("无法确定银币或苦工上限");
             roster = Owned((await Call("user.get_slaves")).Data);
-            funds = Math.Max(0, Math.Min(opt.Budget, gold - opt.Reserve));
+            if (opt.FillToTarget && roster.Count >= opt.MaxHires)
+            {
+                log($"已有苦工 {roster.Count} 人，已达到目标 {opt.MaxHires} 人，跳过抓取");
+                return Result();
+            }
+            if (opt.FillToTarget) limit = Math.Min(limit, opt.MaxHires);
             slots = Math.Min(opt.MaxHires, Math.Max(0, limit - roster.Count));
-            if (opt.Strategy == Strategy.DiscountOnly && config.Rate != 0.1) slots = 0;
-            log($"本轮最多雇佣 {slots} 人，可用银币 {funds}");
+            funds = Math.Max(0, gold - opt.Reserve);
+            if (opt.Budget is long budget) funds = Math.Min(funds, budget);
+            log($"已有苦工 {roster.Count} 人，本轮最多雇佣 {slots} 人，可用银币 {funds}");
             if (slots == 0 || funds == 0) return Result();
+            config = ParseRules((await Call("sys.get_config")).Data);
+            if (!AcceptsRate(opt.Price, config.Rate))
+            {
+                log("当前雇佣价格不符合设置，跳过抓取");
+                return Result();
+            }
         }
         else
         {
@@ -191,9 +224,11 @@ public static class FriendTasks
         var list = await Call("user.get_friends", listArgs);
         var friends = ParseFriends(list.Data, owner);
         var ranked = worker
-            ? friends.OrderBy(x => Number(x.Value.Get("level")) < 1)
-                .ThenBy(x => opt.Strategy == Strategy.LowLevel ? Number(x.Value.Get("level")) : -Number(x.Value.Get("level")))
-                .ThenByDescending(x => Number(x.Value.Get("power"))).ToArray()
+            ? opt.Order == HireOrder.HighPower
+                ? friends.OrderByDescending(x => Number(x.Value.Get("power"))).ThenByDescending(x => Number(x.Value.Get("level"))).ToArray()
+                : friends.OrderBy(x => Number(x.Value.Get("level")) < 1)
+                    .ThenBy(x => opt.Order == HireOrder.LowLevel ? Number(x.Value.Get("level")) : -Number(x.Value.Get("level")))
+                    .ThenByDescending(x => Number(x.Value.Get("power"))).ToArray()
             : friends.Where(x => spies.Contains(x.Key)).OrderByDescending(x => Number(x.Value.Get("power")))
                 .ThenByDescending(x => Number(x.Value.Get("level"))).Take(opt.MaxWolves).ToArray();
         log(worker
@@ -283,6 +318,13 @@ public static class FriendTasks
             failures = 0;
             if (execute && offer != null)
             {
+                // The roster can change while the friend list is being scanned.
+                if (opt.FillToTarget)
+                {
+                    roster = Owned((await Call("user.get_slaves")).Data);
+                    if (roster.Count >= limit) { log($"已有苦工 {roster.Count} 人，无需继续补充"); break; }
+                    if (roster.Contains(uid)) continue;
+                }
                 roster = Owned((await Call("user.catch_slave", Obj(("slave_type", "friend"), ("slave_id", uid)))).Data);
                 if (!roster.Contains(uid)) throw new InvalidDataException("雇佣回执未包含目标，请核对游戏状态");
                 if (roster.Count >= limit) slots = hires + 1;

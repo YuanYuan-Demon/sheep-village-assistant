@@ -25,5 +25,12 @@ public static class TaskLabels
         TaskKind.MineHelp => "好友矿山加速",
         _ => "未知任务"
     };
-    public static string Name(Strategy s) => s switch { Strategy.HighLevel => "高等级优先（允许全价抢雇）", Strategy.LowLevel => "低等级优先（允许全价抢雇）", Strategy.DiscountOnly => "仅 10% 价位", _ => "未知策略" };
+    public static string Name(HireOrder order) => order switch
+    {
+        HireOrder.HighLevel => "高等级", HireOrder.LowLevel => "低等级", HireOrder.HighPower => "高力量", _ => "未知顺序"
+    };
+    public static string Name(HirePrice price) => price switch
+    {
+        HirePrice.OneTenthOnly => "仅 1 折", HirePrice.Discounted => "仅折扣", HirePrice.AllowFull => "接受全价", _ => "未知价格"
+    };
 }

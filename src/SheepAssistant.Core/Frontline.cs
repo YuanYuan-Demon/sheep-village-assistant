@@ -5,6 +5,7 @@ namespace SheepAssistant.Core;
 
 public sealed record WorkerState(string Id, string Name, long Power, DateTimeOffset? FreeAt, DateTimeOffset? Expires, bool Valid)
 {
+    public int MaxRise { get; init; } = 1;
     public bool Available(DateTimeOffset now) => Valid && Power > 0 && Expires > now && !(FreeAt > now);
 
     public string Describe(DateTimeOffset now)
@@ -16,9 +17,20 @@ public sealed record WorkerState(string Id, string Name, long Power, DateTimeOff
     }
 }
 
+internal readonly record struct BuildCurve(double A, double B, double C)
+{
+    public double At(long level)
+    {
+        var value = A + B * level + C * level * level;
+        return A >= 0 && B >= 0 && C >= 0 && value is > 0 and <= int.MaxValue ? value : 0;
+    }
+}
+
 public sealed record TowerState(string Place, string Bid, string Name, long Level, long Rise, DateTimeOffset? Done,
     long MaxLevel, long NextCost, double NextWork, bool Valid)
 {
+    internal BuildCurve Cost { get; init; }
+    internal BuildCurve Work { get; init; }
     public bool Busy(DateTimeOffset now) => Done > now || Rise > 0;
     public bool CanSelect => Valid && Level >= 0 && Level + Rise < MaxLevel && NextCost > 0 && NextWork > 0;
     public string Describe(DateTimeOffset now)
@@ -84,24 +96,23 @@ public static class Frontline
         return name.Length == 0 ? fallback : name;
     }
 
-    static WorkerState Worker(string id, Dictionary<string, object?> row, long minutes, DateTimeOffset now)
+    static WorkerState Worker(string id, Dictionary<string, object?> row, long minutes, Dictionary<string, object?>? limits, DateTimeOffset now)
     {
         var work = row.Get("work_time");
+        var level = Number(row.Get("lev"));
+        var a = Number(limits?.Get("a")); var b = Number(limits?.Get("b"));
+        // BuildTowerUIListFun.checkEverySlaveBuildTime applies this cap to every member, not the team total.
+        int cap = level is >= 0 and <= 10000 && a > 0 && b is >= 0 and <= 10000 ? (int)(1 + level / a * b) : 1;
         DateTimeOffset? expires = row.Get("catch_time") is DateTimeOffset hired && hired <= now && minutes is > 0 and <= 525600
             ? hired.AddMinutes(minutes) : null;
         var valid = expires != null && (work is null or DateTimeOffset) && Id(id).Length > 0 &&
             (!row.ContainsKey("slave_id") || Id(row.Get("slave_id")) == id);
         return new(id, Name(row.Get("slave_name") ?? row.Get("name"), "苦工 " + SafeName(id)), Number(row.Get("power")),
-            work as DateTimeOffset?, expires, valid);
+            work as DateTimeOffset?, expires, valid) { MaxRise = cap };
     }
 
-    static double Evaluate(object? raw, long level)
-    {
-        if (raw is not Dictionary<string, object?> values) return 0;
-        var a = Coefficient(values.Get("a")); var b = Coefficient(values.Get("b")); var c = Coefficient(values.Get("c"));
-        var n = a + b * level + c * level * level;
-        return a >= 0 && b >= 0 && c >= 0 && n is > 0 and <= int.MaxValue ? n : 0;
-    }
+    static BuildCurve Curve(object? raw) => raw is Dictionary<string, object?> values
+        ? new(Coefficient(values.Get("a")), Coefficient(values.Get("b")), Coefficient(values.Get("c"))) : default;
 
     static TowerState Tower(string place, Dictionary<string, object?> row, Dictionary<string, object?>? types, DateTimeOffset now)
     {
@@ -114,9 +125,10 @@ public static class Frontline
         var valid = Id(place).Length > 0 && bid.Length > 0 && level >= 0 && rise >= 0 && (row.Get("done_time") is null or DateTimeOffset) &&
             (rise == 0 || done != null) && (!(done > now) || rise > 0) && level + rise > 0;
         var next = level + rise + 1;
-        var price = type?.Get("price") is List<object?> currency && currency is ["gold", ..] ? Evaluate(type.Get("build_cost"), next) : 0;
+        var cost = type?.Get("price") is List<object?> currency && currency is ["gold", ..] ? Curve(type.Get("build_cost")) : default;
+        var work = Curve(type?.Get("build_val"));
         return new(place, bid, Name(type?.Get("name"), SafeName(bid)), level, rise, done, max,
-            (long)Math.Floor(price + .5), Evaluate(type?.Get("build_val"), next), valid);
+            (long)Math.Floor(cost.At(next) + .5), work.At(next), valid) { Cost = cost, Work = work };
     }
 
     internal static Dictionary<string, object?> Owned(Reply reply, string owner, bool requireUid = false)
@@ -137,7 +149,9 @@ public static class Frontline
         }
         var self = Owned(await Read("user.get"), owner, true);
         var config = Row((await Read("sys.get_config")).Data);
-        var minutes = Number((config.Get("system_simple") as Dictionary<string, object?>)?.Get("slave_full_time"));
+        var system = config.Get("system_simple") as Dictionary<string, object?>;
+        var minutes = Number(system?.Get("slave_full_time"));
+        var limits = system?.Get("slave_build_max") as Dictionary<string, object?>;
         var types = (config.Get("building") as Dictionary<string, object?>)?.Get("tower") as Dictionary<string, object?>;
         var roster = Owned(await Read("user.get_slaves"), owner);
         // The Flash client uses no uid or mid to read the current player's active frontline.
@@ -148,7 +162,7 @@ public static class Frontline
         var key = Id(map.Get("umid"));
         var linked = mid.Length > 0 && (key == owner + "_" + mid || key == "_" + mid) &&
             (!map.ContainsKey("mid") || Id(map.Get("mid")) == mid);
-        var workers = Entries(roster, "slaves").Select(x => Worker(x.Key, Row(x.Value), minutes, reply.Now)).ToArray();
+        var workers = Entries(roster, "slaves").Select(x => Worker(x.Key, Row(x.Value), minutes, limits, reply.Now)).ToArray();
         var towers = Entries(map, "buildings").Where(x => Equals(Row(x.Value).Get("btype"), "tower"))
             .Select(x => Tower(x.Key, Row(x.Value), types, reply.Now)).OrderByDescending(t => t.Busy(reply.Now))
             .ThenBy(t => t.Level).ThenBy(t => t.Place, StringComparer.Ordinal).ToArray();

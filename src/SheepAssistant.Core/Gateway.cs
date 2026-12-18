@@ -74,7 +74,7 @@ public sealed class RpcSession(GatewayConfig config, Func<byte[], string, int, C
         bool read = Reads.Contains(method) || (method == "user.get_umap" && args == null);
         if (!read && !Writes.Contains(method)) throw new InvalidOperationException("未知 RPC");
         if (method == "umap.upgrade_building" && (args == null || args.Count != 3 || Data.Id(args.Get("place")).Length == 0 ||
-            Data.Number(args.Get("rise_lev")) != 1 || args.Get("slave_ids") is not string[] team || team.Length is < 1 or > 3 ||
+            args.Get("rise_lev") is not int or < 1 or > 10000 || args.Get("slave_ids") is not string[] team || team.Length is < 1 or > 3 ||
             team.Any(string.IsNullOrWhiteSpace) || team.Distinct(StringComparer.Ordinal).Count() != team.Length))
             throw new InvalidDataException("升级目标或苦工组合无效，未派工");
         await gate.WaitAsync(stop);
@@ -109,7 +109,7 @@ public sealed class RpcSession(GatewayConfig config, Func<byte[], string, int, C
                         if (p.ContainsKey(k) && (rp.ContainsKey(k) || k == "fid" || method is "user.get_umap" or "user.get_camp") &&
                             Data.Id(rp.Get(k)) != Data.Id(p[k])) throw new InvalidDataException("回执目标不匹配");
                     if (method == "umap.upgrade_building" &&
-                        (!Equals(p.Get("place"), rp.Get("place")) || Data.Number(rp.Get("rise_lev")) != 1 ||
+                        (!Equals(p.Get("place"), rp.Get("place")) || Data.Number(rp.Get("rise_lev")) != Data.Number(p.Get("rise_lev")) ||
                          p.Get("slave_ids") is not string[] workers || !Data.Array(rp.Get("slave_ids")).Select(Data.Id).SequenceEqual(workers)))
                         throw new InvalidDataException("升级回执与派工目标不匹配");
                     var code = Data.Number(row.Get("return_code"));

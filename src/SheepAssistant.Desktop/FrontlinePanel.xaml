@@ -72,16 +72,24 @@
         </ScrollViewer>
       </Grid>
     </Border>
-    <UniformGrid Columns="4" x:Name="Options" Margin="0,12,-8,0">
-      <StackPanel Margin="0,0,8,0"><TextBlock Style="{StaticResource Caption}" Text="目标等级"/><TextBox x:Name="Target" Style="{StaticResource Field}" Margin="0,4,0,0"/></StackPanel>
-      <StackPanel Margin="0,0,8,0"><TextBlock Style="{StaticResource Caption}" Text="总预算（银币）"/><TextBox x:Name="Budget" Style="{StaticResource Field}" Margin="0,4,0,0"/></StackPanel>
-      <StackPanel Margin="0,0,8,0"><TextBlock Style="{StaticResource Caption}" Text="保留银币"/><TextBox x:Name="Reserve" Style="{StaticResource Field}" Text="0" Margin="0,4,0,0"/></StackPanel>
-      <StackPanel Margin="0,0,8,0"><TextBlock Style="{StaticResource Caption}" Text="每塔最多苦工"/><ComboBox x:Name="Team" SelectedIndex="2" Height="36" Margin="0,4,0,0" VerticalContentAlignment="Center"><ComboBoxItem Content="1 人"/><ComboBoxItem Content="2 人"/><ComboBoxItem Content="3 人"/></ComboBox></StackPanel>
-    </UniformGrid>
     <TextBlock x:Name="Hint" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,10,0,0" LineHeight="20"
-               Text="只升级勾选的前线塔，每次一级，低等级优先。苦工忙时自动等待，不雇佣、不花羊币。最小化后继续，退出助手或退出登录即停止。"/>
+               Text="单次指派：选中空闲塔，逐座指定升几级、派谁去。确认开工后可退出助手，不会自动续派。"/>
+    <Expander x:Name="AutoSettings" Header="自动派工（逐级续派，需保持助手运行）" Margin="0,8,0,0">
+      <StackPanel>
+        <UniformGrid Columns="4" x:Name="Options" Margin="0,8,-8,0">
+          <StackPanel Margin="0,0,8,0"><TextBlock Style="{StaticResource Caption}" Text="目标等级"/><TextBox x:Name="Target" Style="{StaticResource Field}" Margin="0,4,0,0"/></StackPanel>
+          <StackPanel Margin="0,0,8,0"><TextBlock Style="{StaticResource Caption}" Text="总预算（留空无上限）"/><TextBox x:Name="Budget" Style="{StaticResource Field}" Margin="0,4,0,0"/></StackPanel>
+          <StackPanel Margin="0,0,8,0"><TextBlock Style="{StaticResource Caption}" Text="保留银币"/><TextBox x:Name="Reserve" Style="{StaticResource Field}" Text="0" Margin="0,4,0,0"/></StackPanel>
+          <StackPanel Margin="0,0,8,0"><TextBlock Style="{StaticResource Caption}" Text="每塔最多苦工"/><ComboBox x:Name="Team" SelectedIndex="2" Height="36" Margin="0,4,0,0" VerticalContentAlignment="Center"><ComboBoxItem Content="1 人"/><ComboBoxItem Content="2 人"/><ComboBoxItem Content="3 人"/></ComboBox></StackPanel>
+        </UniformGrid>
+        <DockPanel Margin="0,8,0,0">
+          <Button DockPanel.Dock="Right" x:Name="Start" Content="开启自动派工…" Style="{StaticResource Subtle}" Click="StartClick"/>
+          <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Text="低等级优先，自动选人，每次一级。苦工忙时等待，退出助手或退出登录即停止。"/>
+        </DockPanel>
+      </StackPanel>
+    </Expander>
     <DockPanel Margin="0,12,0,0">
-      <Button DockPanel.Dock="Right" x:Name="Start" Content="开启自动派工…" Style="{StaticResource Primary}" Click="StartClick"/>
+      <Button DockPanel.Dock="Right" x:Name="Manual" Content="单次指派…" Style="{StaticResource Primary}" Click="ManualClick"/>
       <Button DockPanel.Dock="Right" Content="关闭" Style="{StaticResource Action}" IsCancel="True" Margin="0,0,8,0"/>
       <Button HorizontalAlignment="Left" x:Name="Refresh" Content="重新查询" Style="{StaticResource Flat}" Tag="&#xE72C;" Click="RefreshClick"/>
     </DockPanel>
