@@ -13,9 +13,13 @@ static class MineHelpChecks
         var handler = TaskRegistry.Default.Resolve(task.Kind);
         using (var demo = new DemoSession("owner"))
         {
-            var preview = await handler.ExecuteAsync(demo, "owner", task, false, _ => { }, default);
+            var lines = new List<string>();
+            var preview = await handler.ExecuteAsync(demo, "owner", task, false, lines.Add, default);
+            Check(lines.All(s => !s.Contains("收获")) && preview.RewardSummary == "", "preview does not award items");
             Check(preview is { MineHelps: 2, Preview: true } && !demo.Calls.Contains("camp.help_create_mine"), "demo mine preview is read-only");
-            var executed = await handler.ExecuteAsync(demo, "owner", task, true, _ => { }, default);
+            var executed = await handler.ExecuteAsync(demo, "owner", task, true, lines.Add, default);
+            Check(lines.Any(s => s.Contains("矿山加速已确认，收获：红宝石碎片 ×1")) &&
+                handler.Summarize(executed).Contains("收获合计：红宝石碎片 ×1、积分 ×2"), "mine drops and combined summary");
             var repeated = await handler.ExecuteAsync(demo, "owner", task, true, _ => { }, default);
             Check(executed.MineHelps == 2 && repeated.MineHelps == 0 && demo.Calls.Count(m => m == "camp.help_create_mine") == 2,
                 "demo mine help follows persisted daily records");
@@ -65,7 +69,8 @@ static class MineHelpChecks
                         if (mode == "timeout") throw new ReadFailure("in-flight timeout");
                         if (mode == "wrong-target") args["fid"] = "wrong";
                         if (mode != "unconfirmed") helped.Add(target);
-                        data = Obj(("mine", Obj(("done_time", now.AddMinutes(30)))));
+                        data = Obj(("mine", Obj(("done_time", now.AddMinutes(30)), ("gold", 999))),
+                            ("aid_reward", mode == "only" ? null : Obj(("gold", 30), ("experience", 6))));
                         break;
                     default:
                         throw new Exception("Unexpected mine RPC " + method);
@@ -89,6 +94,8 @@ static class MineHelpChecks
                 Check(mode is "priority" or "only" or "empty" or "preview" or "cached" or "stale" or "full", mode + " should fail");
                 var expected = mode is "priority" or "preview" or "cached" or "stale" ? 2 : mode == "only" ? 1 : 0;
                 Check(result.MineHelps == expected && result.Preview == (mode == "preview"), mode + " mine total");
+                if (mode == "priority") Check(handler.Summarize(result).Contains("收获合计：经验 ×12、银币 ×60"), "only count aid_reward, not mine state");
+                if (mode == "only") Check(logs.Any(s => s.Contains("未获取到奖励明细")), "missing reward does not invalidate confirmed mine help");
             }
             catch (InvalidDataException) when (mode is "wrong-user" or "wrong-camp") { }
             catch (InvalidOperationException) when (mode is "timeout" or "wrong-target" or "unconfirmed") { }
@@ -107,7 +114,7 @@ static class MineHelpChecks
             if (mode == "cached") Check(inspected.SequenceEqual(["preferred", "normal"]), "whitelist before preview hits; skip inactive probes when quota is filled");
             if (mode == "stale") Check(inspected.Contains("normal") && inspected.Contains("backup"), "recheck stale hits and continue searching");
             if (mode == "only") Check(!inspected.Contains("normal"), "only-whitelist does not read other mines");
-            if (mode is "wrong-target" or "timeout" or "unconfirmed") Check(!logs.Any(line => line.Contains("加速已确认")), mode + " cannot claim success");
+            if (mode is "wrong-target" or "timeout" or "unconfirmed") Check(!logs.Any(line => line.Contains("加速已确认") || line.Contains("收获")), mode + " cannot claim success or rewards");
         }
     }
 }

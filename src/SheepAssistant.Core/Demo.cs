@@ -51,7 +51,8 @@ public sealed class DemoSession(string uid) : IGameSession
         if (friend == uid || friend is not ("a" or "b") || mineHelped.Count >= 2 || mineHelped.Contains(friend))
             throw new InvalidOperationException("模拟矿山无法加速");
         mineHelped.Add(friend);
-        return Obj(("mine", DemoMine(friend)));
+        var reward = friend == "a" ? Obj(("properties", Obj(("gem", Obj(("hong1", 1)))))) : Obj(("invite_score", 2));
+        return Obj(("mine", DemoMine(friend)), ("aid_reward", reward));
     }
     object EnterMap(string id)
     {
@@ -70,6 +71,10 @@ public sealed class DemoSession(string uid) : IGameSession
         if (cost > gold) throw new InvalidOperationException("模拟银币不足");
         gold -= cost; slaves.Add(id, Obj(("time", now))); return Obj(("slaves", slaves));
     }
-    object Visit(string id) { if (!spies.Remove(id)) throw new InvalidOperationException("模拟目标不存在"); return Obj(("gold", 50)); }
+    object Visit(string id)
+    {
+        if (!spies.Remove(id)) throw new InvalidOperationException("模拟目标不存在");
+        return id == "a" ? Obj(("properties", Obj(("card", Obj(("sl2", 1)))))) : Obj(("invite_score", 2));
+    }
     public void Dispose() { }
 }

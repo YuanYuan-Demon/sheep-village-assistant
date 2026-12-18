@@ -32,10 +32,10 @@ public sealed class TaskRegistry
         public string Title => TaskLabels.Name(kind);
         public string Summarize(TaskResult r) => Kind switch
         {
-            TaskKind.Workers => $"抓苦工完成，雇佣 {r.Hires} 人，估价 {r.Silver} 银币，跳过 {r.Skipped} 人",
-            TaskKind.Wolves => $"敲狼完成，敲狼 {r.Wolves} 只，跳过 {r.Skipped} 人",
+            TaskKind.Workers => $"抓苦工{(r.Preview ? "预览，预计" : "完成，")}雇佣 {r.Hires} 人，估价 {r.Silver} 银币，跳过 {r.Skipped} 人",
+            TaskKind.Wolves => r.Preview ? $"敲狼预览，预计敲狼 {r.Wolves} 只" : $"敲狼完成，敲狼 {r.Wolves} 只，跳过 {r.Skipped} 人{r.RewardSummary}",
             TaskKind.VisitRewards => r.Preview ? $"访问好友奖励预览，可领取 {r.Visits} 份" : $"访问好友奖励完成，本次确认领取 {r.Visits} 份",
-            TaskKind.MineHelp => r.Preview ? $"好友矿山加速预览，预计可帮助 {r.MineHelps} 位好友" : $"好友矿山加速完成，本次确认帮助 {r.MineHelps} 位好友",
+            TaskKind.MineHelp => r.Preview ? $"好友矿山加速预览，预计可帮助 {r.MineHelps} 位好友" : $"好友矿山加速完成，本次确认帮助 {r.MineHelps} 位好友{r.RewardSummary}",
             _ => throw new InvalidDataException("未知好友任务")
         };
         public void Validate(TaskSpec spec)

@@ -50,7 +50,8 @@ internal static class MineHelp
         Action<string> log, CancellationToken stop)
     {
         var whitelist = options.MineWhitelist();
-        TaskResult Result(int count) => new(0, 0, 0, 0) { MineHelps = count, Preview = !execute };
+        var rewards = new RewardLog();
+        TaskResult Result(int count) => new(0, 0, 0, 0) { MineHelps = count, Preview = !execute, RewardSummary = rewards.Summary };
         Task<Reply> Call(string method, Dictionary<string, object?>? args = null)
         {
             stop.ThrowIfCancellationRequested();
@@ -117,10 +118,14 @@ internal static class MineHelp
                 if (!updated.IsSupersetOf(helped) || !updated.Contains(uid))
                     throw new InvalidOperationException($"{name} 的矿山加速未确认，请核对游戏内帮助记录");
                 helped = updated;
+                log($"{name} 的矿山加速已确认，收获：{rewards.Record(receipt.Get("aid_reward"))}");
             }
-            else candidates.Add(uid);
+            else
+            {
+                candidates.Add(uid);
+                log(name + " 的矿山预计可加速");
+            }
             count++;
-            log(name + (execute ? " 的矿山加速已确认" : " 的矿山预计可加速"));
         }
         if (!execute) previews.AddOrUpdate(session, new(owner, candidates));
         return Result(count);

@@ -61,6 +61,8 @@ pwsh -NoProfile -File scripts/Invoke-LocalCI.ps1 -Revision HEAD
 4. 先离线模拟，再联网预览。核对任务顺序、角色和预算后才执行联网操作。
 5. 若服务器返回写入错误或回执异常，先手动核对游戏状态，不盲目重复执行。
 
+抓苦工的预览和执行日志逐人显示力量、价位（如 1折、全价抢雇）和银币估价，实际扣款以游戏结算为准。敲间谍狼和好友矿山加速在确认后逐条显示收获，任务结束按种类合计。依据 `FallBox.reHitSpy`、`CenterPanel.re_help_create_mine` 及 `PanelAwardFun.formatAward`，分别读取敲狼回执的 `data` 和矿山回执的 `data.aid_reward`，不额外请求。预览不猜测随机奖励；未知道具显示类别和 ID，未获取到明细时单独标记。
+
 运行日志默认显示当前账号的任务日志和公共消息。勾选“全部账号”可合并查看。通过 Ctrl 或 Shift 多选，按 Ctrl+C 按时间顺序复制所选行。“复制全部”只复制当前显示范围内的日志。转发日志前请检查账号名及角色信息。
 
 运行 `dotnet run --project tests/SheepAssistant.Desktop.Tests -- --public-form` 可单独验证 WebView2 能否加载论坛公开表单和验证码。该检查不提交账号密码。

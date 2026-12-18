@@ -77,6 +77,34 @@ static class TaskParity
             Check(result.Wolves == 1 && scenario.Visits.Single() == "a" && scenario.Maps.Count == 0 && scenario.FriendReads == 0,
                 "fast wolf rechecks self list but never loads a friend or map");
         }
+        using (var scenario = new Scenario())
+        {
+            var lines = new List<string>();
+            var preview = await scenario.Run(new(), execute:false, log:lines.Add);
+            Check(lines.Any(s => s.Contains("预计雇佣，力量 112，1折，估价 862 银币")) &&
+                TaskRegistry.Default.Resolve(TaskKind.Workers).Summarize(preview).Contains("预览"), "show discounted worker quote in preview");
+            scenario.Rate = .75;
+            lines.Clear();
+            await scenario.Run(new() { Strategy = Strategy.HighLevel, Budget = 20000, MaxHires = 2 }, log:lines.Add);
+            Check(lines.Any(s => s.Contains("已确认雇佣，力量 125，全价抢雇，估价 10875 银币")) &&
+                lines.Any(s => s.Contains("已确认雇佣，力量 112，7.5折，估价 6468 银币")), "confirmed price tiers come from the actual offers");
+        }
+        foreach (bool fast in new[] { false, true })
+        {
+            using var scenario = new Scenario();
+            var lines = new List<string>();
+            var options = new TaskOptions { SkipFriendMap = fast };
+            var handler = TaskRegistry.Default.Resolve(TaskKind.Wolves);
+            var preview = await scenario.Run(options, TaskKind.Wolves, false, lines.Add);
+            Check(lines.All(s => !s.Contains("收获")) && handler.Summarize(preview).Contains("预览"), "no speculative wolf rewards");
+            scenario.VisitReward = id => Obj(("invite_score", id == "a" ? (object)2 : "3"), ("gold", 0), ("uid", 12345),
+                ("properties", Obj(("card", Obj(("sl2", 1), ("new_item", 2))), ("snarp", Obj(("dicicao2", 1))))));
+            var result = await scenario.Run(options, TaskKind.Wolves, true, lines.Add);
+            Check(lines.Count(s => s.Contains("已确认敲狼，收获：积分") && s.Contains("初级沙漏 ×1")) == 2, "individual wolf rewards");
+            var summary = handler.Summarize(result);
+            Check(summary.Contains("收获合计：积分 ×5、初级沙漏 ×2、道具 card/new_item ×4、初级地刺草 ×2") &&
+                !summary.Contains("银币") && !summary.Contains("12345"), "sum repeated drops without leaking receipt metadata");
+        }
         using (var scenario = new Scenario { Slots=0 })
         {
             var r = await scenario.Run(new(),execute:false);
@@ -124,6 +152,7 @@ static class TaskParity
         public Action<string>? OnMap;
         public Func<Dictionary<string,object?>,Dictionary<string,object?>> ListRow = f => new(f);
         public Action? AfterList;
+        public Func<string,object> VisitReward = _ => Obj();
         public Task<Reply>? PendingRead;
         public int FriendReads;
         public Dictionary<string,Dictionary<string,object?>> Friends = new()
@@ -150,7 +179,7 @@ static class TaskParity
                 case "user.get_slaves": data=Roster();break;
                 case "user.get_umap": Maps.Add(id); OnMap?.Invoke(id); data=Obj();break;
                 case "user.catch_slave": Hired.Add(Id(args.Get("slave_id")));data=Roster();break;
-                case "user.visit_friend": var fid=Id(args.Get("fid"));Visits.Add(fid);Spy.RemoveAll(x=>Equals(x,fid));data=Obj();break;
+                case "user.visit_friend": var fid=Id(args.Get("fid"));Visits.Add(fid);Spy.RemoveAll(x=>Equals(x,fid));data=VisitReward(fid);break;
                 default:throw new InvalidOperationException(method);
             }
             return Task.FromResult(new Reply(data,Now));

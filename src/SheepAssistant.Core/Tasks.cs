@@ -65,6 +65,7 @@ public sealed record TaskResult(int Hires, long Silver, int Wolves, int Skipped)
 {
     public int Visits { get; init; }
     public int MineHelps { get; init; }
+    public string RewardSummary { get; init; } = "";
     public bool Preview { get; init; }
 }
 public sealed record FriendIdentity(string Uid, string Name);
@@ -72,7 +73,10 @@ public sealed record FriendIdentity(string Uid, string Name);
 public static class FriendTasks
 {
     public record Rules(long Full, long Grab, long Base, double Rate);
-    public record Offer(long Level, long Power, bool Takeover, double Rate, long Cost);
+    public record Offer(long Level, long Power, bool Takeover, double Rate, long Cost)
+    {
+        public string PriceTier => Takeover ? "全价抢雇" : Rate == 1 ? "全价" : $"{Rate * 10:0.##}折";
+    }
     public static Rules ParseRules(object? data)
     {
         var sys = Row(Row(data).Get("system_simple")); var full = Number(sys.Get("slave_full_time")); var grab = Number(sys.Get("slave_catch_time")); var cost = Number(sys.Get("slave_friend_price"));
@@ -152,6 +156,8 @@ public static class FriendTasks
         if (spec.Kind == TaskKind.VisitRewards) return await VisitRewards.RunAsync(session,expectedUid,execute,log,stop);
         if (spec.Kind == TaskKind.MineHelp) return await MineHelp.RunAsync(session, expectedUid, spec.Options, execute, log, stop);
         var opt = spec.Options; int hires = 0, wolves = 0, skipped = 0; long silver = 0;
+        var rewards = new RewardLog();
+        TaskResult Result() => new(hires, silver, wolves, skipped) { Preview = !execute, RewardSummary = rewards.Summary };
         async Task<Reply> Call(string method, Dictionary<string, object?>? args = null)
         {
             stop.ThrowIfCancellationRequested(); return await session.CallAsync(method, args, stop);
@@ -173,12 +179,12 @@ public static class FriendTasks
             slots = Math.Min(opt.MaxHires, Math.Max(0, limit - roster.Count));
             if (opt.Strategy == Strategy.DiscountOnly && config.Rate != 0.1) slots = 0;
             log($"本轮最多雇佣 {slots} 人，可用银币 {funds}");
-            if (slots == 0 || funds == 0) return new(0, 0, 0, 0);
+            if (slots == 0 || funds == 0) return Result();
         }
         else
         {
             spies = Data.Array(self.Get("visit_fids")).Select(Id).Where(x => x.Length > 0 && x != owner).ToHashSet();
-            if (spies.Count == 0 || opt.MaxWolves == 0) return new(0, 0, 0, 0);
+            if (spies.Count == 0 || opt.MaxWolves == 0) return Result();
         }
         var listArgs = Obj(("uid", owner));
         if (worker) listArgs["force_update"] = true; // FriendPanelFun's explicit refresh.
@@ -281,15 +287,24 @@ public static class FriendTasks
                 if (!roster.Contains(uid)) throw new InvalidDataException("雇佣回执未包含目标，请核对游戏状态");
                 if (roster.Count >= limit) slots = hires + 1;
             }
-            if (offer != null) { hires++; silver += offer.Cost; log($"{label} {(execute ? "已确认" : "预计")}雇佣，估价 {offer.Cost} 银币"); }
+            if (offer != null)
+            {
+                hires++; silver += offer.Cost;
+                log($"{label} {(execute ? "已确认" : "预计")}雇佣，力量 {offer.Power}，{offer.PriceTier}，估价 {offer.Cost} 银币");
+            }
             else if (!worker)
             {
-                if (execute) await Call("user.visit_friend", Obj(("fid", uid)));
-                wolves++; log(label + (execute ? " 已确认敲狼" : " 预计敲狼"));
+                if (execute)
+                {
+                    var receipt = await Call("user.visit_friend", Obj(("fid", uid)));
+                    log($"{label} 已确认敲狼，收获：{rewards.Record(receipt.Data)}");
+                }
+                else log(label + " 预计敲狼");
+                wolves++;
             }
         }
         if (worker) log($"好友列表直接排除 {filtered} 人，逐人核对 {checkedFriends} 人");
-        return new(hires, silver, wolves, skipped);
+        return Result();
     }
 }
 
