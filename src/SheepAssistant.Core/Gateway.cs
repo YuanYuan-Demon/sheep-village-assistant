@@ -68,13 +68,21 @@ public sealed class RpcSession(GatewayConfig config, Func<byte[], string, int, C
     static readonly HashSet<string> Writes = ["user.catch_slave", "user.visit_friend", "user.get_umap", "camp.help_create_mine"];
     readonly SemaphoreSlim gate = new(1, 1);
     long seq;
+    long? lastLookupStart;
     public async Task<Reply> CallAsync(string method, Dictionary<string, object?>? args, CancellationToken stop)
     {
         if (!Reads.Contains(method) && !Writes.Contains(method)) throw new InvalidOperationException("未知 RPC");
         await gate.WaitAsync(stop);
         try
         {
-            if (seq > 0) await Task.Delay(delayMs, stop);
+            // Count network time toward the interval only between successful, serial friend lookups.
+            bool lookup = method is "user.get" or "user.get_camp" && args?.ContainsKey("uid") == true;
+            if (seq > 0)
+            {
+                var wait = lookup && lastLookupStart is long start
+                    ? Math.Max(0, delayMs - (Environment.TickCount64 - start)) : delayMs;
+                if (wait > 0) await Task.Delay((int)wait, stop);
+            }
             stop.ThrowIfCancellationRequested();
             var id = "/" + (++seq).ToString(CultureInfo.InvariantCulture);
             var action = "a" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + RandomNumberGenerator.GetInt32(1000000000);
@@ -86,6 +94,8 @@ public sealed class RpcSession(GatewayConfig config, Func<byte[], string, int, C
                 try
                 {
                     // Once a mutation is dispatched, let its receipt finish even when stop is requested.
+                    lastLookupStart = null;
+                    long sentAt = Environment.TickCount64;
                     var bytes = await send(packet, method, attempt, Writes.Contains(method) ? CancellationToken.None : stop);
                     var r = Unpack(bytes); var row = Data.Row(r.Value); var rp = Data.Row(row.Get("params"));
                     if (r.Target != id + "/onResult" || !Equals(row.Get("method"), method) || !Equals(rp.Get("actionID"), action))
@@ -97,6 +107,7 @@ public sealed class RpcSession(GatewayConfig config, Func<byte[], string, int, C
                     if (method == "user.get_umap" && code == 504) throw new ReadFailure("地图返回 504");
                     if (code != 0 || row.Get("server_now") is not DateTimeOffset now || row.Get("data") is null or false)
                         throw new InvalidDataException("服务返回无效回执");
+                    if (lookup) lastLookupStart = sentAt;
                     return new(row.Get("data"), now);
                 }
                 catch (ReadFailure) when (Reads.Contains(method) && attempt == 1) { await Task.Delay(delayMs, stop); }

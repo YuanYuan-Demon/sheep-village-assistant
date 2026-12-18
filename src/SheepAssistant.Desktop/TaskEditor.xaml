@@ -63,6 +63,8 @@
           <TextBlock Text="最大敲狼数量" Style="{StaticResource LabelText}"/>
           <TextBox x:Name="MaxWolves" Style="{StaticResource Field}"/>
         </StackPanel>
+        <CheckBox x:Name="SkipFriendMap" Margin="0,10,0,0" Content="快速模式：跳过好友地图（试验性）"
+                  ToolTip="仍复核雇佣价格或间谍狼名单。若服务端要求先进入地图，请核对游戏状态后关闭此选项。"/>
         <StackPanel x:Name="Visits" Margin="0,6,0,0">
           <TextBlock Text="自动领取每日拜访银币" FontWeight="SemiBold" Foreground="{StaticResource Pine}"/>
           <TextBlock Text="跳过自己和已领取的好友，达到游戏每日上限后停止。" TextWrapping="Wrap" Style="{StaticResource Caption}" Margin="0,5,0,0"/>

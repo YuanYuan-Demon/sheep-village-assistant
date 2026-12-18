@@ -35,6 +35,8 @@ public partial class TaskEditor : UserControl
         MinPower.Text = o.MinPower.ToString(CultureInfo.InvariantCulture);
         MaxHires.Text = o.MaxHires.ToString(CultureInfo.InvariantCulture);
         MaxWolves.Text = o.MaxWolves.ToString(CultureInfo.InvariantCulture);
+        SkipFriendMap.IsChecked = o.SkipFriendMap;
+        SkipFriendMap.Click += (_, _) => Changed();
         MineMode.SelectedIndex = o.MineWhitelistOnly ? 1 : 0;
         MineFriendUids.Text = o.MineFriendUids ?? "";
         if (task.Kind == TaskKind.MineHelp) UpdateMineHint();
@@ -68,6 +70,7 @@ public partial class TaskEditor : UserControl
         defaultName = TaskLabels.Name(kind);
         Workers.Visibility = kind == TaskKind.Workers ? Visibility.Visible : Visibility.Collapsed;
         Wolves.Visibility = kind == TaskKind.Wolves ? Visibility.Visible : Visibility.Collapsed;
+        SkipFriendMap.Visibility = kind is TaskKind.Workers or TaskKind.Wolves ? Visibility.Visible : Visibility.Collapsed;
         Visits.Visibility = kind == TaskKind.VisitRewards ? Visibility.Visible : Visibility.Collapsed;
         MineSettings.Visibility = kind == TaskKind.MineHelp ? Visibility.Visible : Visibility.Collapsed;
         ShowHint(kind);
@@ -125,7 +128,7 @@ public partial class TaskEditor : UserControl
                 Hint.Text = "请选择有效的任务类型和策略";
                 return false;
             }
-            var options = Original.Options with { };
+            var options = Original.Options with { SkipFriendMap = SkipFriendMap.IsChecked == true };
             if (kind == TaskKind.Workers)
             {
                 options.Strategy = (Core.Strategy)Strategy.SelectedValue;

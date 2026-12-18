@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using static SheepAssistant.Core.Amf;
 using static SheepAssistant.Core.Data;
 
@@ -5,6 +6,10 @@ namespace SheepAssistant.Core;
 
 internal static class MineHelp
 {
+    // Reuse only the search order, never a cached permission to help. Dropped with the login session.
+    sealed record PreviewHints(string Owner, HashSet<string> Uids);
+    static readonly ConditionalWeakTable<IGameSession, PreviewHints> previews = new();
+
     static HashSet<string> HelpedFriends(Reply reply, string owner)
     {
         var camp = ReadCamp(reply, owner);
@@ -84,10 +89,14 @@ internal static class MineHelp
         if (prioritized.Length != whitelist.Length)
             log($"白名单有 {whitelist.Length - prioritized.Length} 个 UID 不在当前好友列表，已跳过");
         var preferred = prioritized.ToHashSet(StringComparer.Ordinal);
-        var ordered = options.MineWhitelistOnly ? prioritized : prioritized.Concat(friends.Keys.Where(uid => !preferred.Contains(uid)));
+        var others = friends.Keys.Where(uid => !preferred.Contains(uid));
+        if (!options.MineWhitelistOnly && previews.TryGetValue(session, out var hints) && hints.Owner == owner)
+            others = others.OrderByDescending(hints.Uids.Contains);
+        var ordered = options.MineWhitelistOnly ? prioritized : prioritized.Concat(others);
         var targets = ordered.Where(uid => !helped.Contains(uid) && !CampLocked(friends[uid])).ToArray();
         log($"准备检查 {targets.Length} 位好友的矿山");
         var available = dailyLimit - helped.Count;
+        var candidates = new HashSet<string>(StringComparer.Ordinal);
         int count = 0;
         for (int index = 0; index < targets.Length; index++)
         {
@@ -109,9 +118,11 @@ internal static class MineHelp
                     throw new InvalidOperationException($"{name} 的矿山加速未确认，请核对游戏内帮助记录");
                 helped = updated;
             }
+            else candidates.Add(uid);
             count++;
             log(name + (execute ? " 的矿山加速已确认" : " 的矿山预计可加速"));
         }
+        if (!execute) previews.AddOrUpdate(session, new(owner, candidates));
         return Result(count);
     }
 }

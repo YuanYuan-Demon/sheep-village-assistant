@@ -21,10 +21,11 @@ static class MineHelpChecks
                 "demo mine help follows persisted daily records");
         }
 
-        foreach (var mode in new[] { "priority", "only", "empty", "preview", "full", "wrong-user", "wrong-camp", "wrong-target", "timeout", "unconfirmed", "cancel" })
+        foreach (var mode in new[] { "priority", "only", "empty", "preview", "cached", "stale", "full", "wrong-user", "wrong-camp", "wrong-target", "timeout", "unconfirmed", "cancel" })
         {
             var writes = new List<string>();
             var inspected = new List<string>();
+            bool afterPreview = false;
             var helped = new List<object?> { "done" };
             var logs = new List<string>();
             using var stop = new CancellationTokenSource();
@@ -44,7 +45,7 @@ static class MineHelpChecks
                             ("create_mine_help_max", 2), ("camp_need_user_level", 20))));
                         break;
                     case "user.get_friends":
-                        data = Obj(("friends", new[] { "owner", "low", "done", "normal", "preferred", "full-mine", "expired", "inactive", "preferred" }
+                        data = Obj(("friends", new[] { "owner", "low", "done", "inactive", "normal", "preferred", "full-mine", "expired", "preferred", "backup" }
                             .Select(friend => Obj(("uid", friend), ("name", friend), ("level", friend == "low" ? 10 : 50))).ToArray()));
                         break;
                     case "user.get_camp" when uid.Length == 0:
@@ -54,7 +55,8 @@ static class MineHelpChecks
                         inspected.Add(uid);
                         if (mode == "wrong-camp") args["uid"] = "wrong";
                         if (mode == "cancel") stop.Cancel();
-                        data = Obj(("mine", uid == "inactive" ? Obj() : Obj(("done_time", now.AddMinutes(uid == "expired" ? 0 : 90)),
+                        bool expired = uid == "expired" || (mode == "stale" && afterPreview && uid == "normal");
+                        data = Obj(("mine", uid == "inactive" ? Obj() : Obj(("done_time", now.AddMinutes(expired ? 0 : 90)),
                             ("help", uid == "full-mine" ? new[] { "helper1", "helper2" } : System.Array.Empty<string>()))));
                         break;
                     case "camp.help_create_mine":
@@ -73,11 +75,19 @@ static class MineHelpChecks
             }, delayMs: 0);
             task.Options.MineWhitelistOnly = mode is "only" or "empty";
             task.Options.MineFriendUids = mode == "empty" ? "" : "missing， full-mine\n expired, inactive、preferred preferred owner";
+            if (mode is "cached" or "stale")
+            {
+                task.Options.MineFriendUids = "preferred";
+                await handler.ExecuteAsync(session, "owner", task, false, logs.Add, stop.Token);
+                Check(inspected.SequenceEqual(["preferred", "inactive", "normal"]) && writes.Count == 0, "preview locates active mines");
+                inspected.Clear();
+                afterPreview = true;
+            }
             try
             {
                 var result = await handler.ExecuteAsync(session, "owner", task, mode != "preview", logs.Add, stop.Token);
-                Check(mode is "priority" or "only" or "empty" or "preview" or "full", mode + " should fail");
-                var expected = mode is "priority" or "preview" ? 2 : mode == "only" ? 1 : 0;
+                Check(mode is "priority" or "only" or "empty" or "preview" or "cached" or "stale" or "full", mode + " should fail");
+                var expected = mode is "priority" or "preview" or "cached" or "stale" ? 2 : mode == "only" ? 1 : 0;
                 Check(result.MineHelps == expected && result.Preview == (mode == "preview"), mode + " mine total");
             }
             catch (InvalidDataException) when (mode is "wrong-user" or "wrong-camp") { }
@@ -86,13 +96,16 @@ static class MineHelpChecks
 
             string[] expectedWrites = mode switch
             {
-                "priority" => ["preferred", "normal"],
+                "priority" or "cached" => ["preferred", "normal"],
+                "stale" => ["preferred", "backup"],
                 "only" or "timeout" or "wrong-target" or "unconfirmed" => ["preferred"],
                 _ => []
             };
             Check(writes.SequenceEqual(expectedWrites), mode + " mine write order");
             if (mode == "priority") Check(inspected.SequenceEqual(["full-mine", "expired", "inactive", "preferred", "normal"]),
                 "inspect whitelist in configured order; ignore self, locked camps, duplicate and already-helped friends");
+            if (mode == "cached") Check(inspected.SequenceEqual(["preferred", "normal"]), "whitelist before preview hits; skip inactive probes when quota is filled");
+            if (mode == "stale") Check(inspected.Contains("normal") && inspected.Contains("backup"), "recheck stale hits and continue searching");
             if (mode == "only") Check(!inspected.Contains("normal"), "only-whitelist does not read other mines");
             if (mode is "wrong-target" or "timeout" or "unconfirmed") Check(!logs.Any(line => line.Contains("加速已确认")), mode + " cannot claim success");
         }

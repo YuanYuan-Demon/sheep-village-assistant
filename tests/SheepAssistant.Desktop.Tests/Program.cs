@@ -114,6 +114,9 @@ static class Program
                       (((StackPanel)panel.FindName("Wolves")).Visibility == Visibility.Visible) == (kind == TaskKind.Wolves), "task settings visibility");
                 Check((((Grid)panel.FindName("MineSettings")).Visibility == Visibility.Visible) == (kind == TaskKind.MineHelp),
                     "mine settings visibility");
+                var quick = (CheckBox)panel.FindName("SkipFriendMap");
+                Check((quick.Visibility == Visibility.Visible) == (kind is TaskKind.Workers or TaskKind.Wolves) && quick.IsChecked == false,
+                    "skip map is opt-in for workers and wolves only");
                 if (kind == TaskKind.MineHelp) continue;
                 if (kind == TaskKind.VisitRewards)
                 {
@@ -124,6 +127,10 @@ static class Program
                         Check(Equals(values.Convert(visit,typeof(string),column,System.Globalization.CultureInfo.InvariantCulture),"—"),"hide unrelated visit settings");
                     continue;
                 }
+                quick.IsChecked = true;
+                quick.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                Check(panel.IsDirty && panel.TryRead(out var direct) && direct.Options.SkipFriendMap &&
+                    ((CheckBox)new TaskEditor(direct).FindName("SkipFriendMap")).IsChecked == true, "fast mode edits round-trip");
                 var amount = (TextBox)panel.FindName(kind == TaskKind.Workers ? "Budget" : "MaxWolves");
                 amount.Text = "-1";
                 Check(!panel.TryRead(out _), "invalid task amount");

@@ -24,6 +24,7 @@ static class TaskParity
         {
             var waiting = new TaskCompletionSource<Reply>(TaskCreationOptions.RunContinuationsAsynchronously);
             scenario.PendingRead = waiting.Task;
+            scenario.ListRow = f => Obj(("uid",f["uid"]),("level",f["level"]),("power",f["power"]));
             var lines = new List<string>();
             var run = scenario.Run(new() { MaxHires = 1 }, TaskKind.Workers, execute:false, log:line =>
             {
@@ -44,6 +45,38 @@ static class TaskParity
             var visits = await scenario.Run(new(),TaskKind.Wolves);
             Check(visits.Wolves==2 && visits.Hires==0 && scenario.Visits.SequenceEqual(["a","c"]),"dedup wolf task");
         }
+        using (var scenario = new Scenario())
+        {
+            for (int i = 0; i < 100; i++)
+                scenario.Friends["busy" + i] = Obj(("uid", "busy" + i), ("level", 90), ("power", 120),
+                    ("catch_by", Obj(("uid", "other"), ("time", Now.AddMinutes(-10)))));
+            scenario.Friends["d"]["can_catch"] = false;
+            var preview = await scenario.Run(new(), execute:false);
+            Check(preview.Hires == 1 && scenario.FriendReads == 0 && scenario.Maps.Count == 0, "complete roster previews without scanning profiles");
+            var result = await scenario.Run(new() { SkipFriendMap = true });
+            Check(result.Hires == 1 && scenario.Hired.Single() == "a" && scenario.FriendReads == 1 && scenario.Maps.Count == 0,
+                "fast worker only rechecks the eligible target; no map or busy friend reads");
+        }
+        using (var scenario = new Scenario())
+        {
+            scenario.ListRow = f => { var copy = new Dictionary<string,object?>(f); copy.Remove("can_catch"); return copy; };
+            var result = await scenario.Run(new() { Strategy = Strategy.HighLevel, Budget = 20000, MaxHires = 1 }, execute:false);
+            Check(result.Hires == 1 && result.Silver == 10875 && scenario.FriendReads == 1, "incomplete takeover eligibility falls back to profile");
+        }
+        using (var scenario = new Scenario())
+        {
+            scenario.AfterList = () => { scenario.Friends["a"]["power"] = 120; scenario.Friends["d"]["can_catch"] = false; };
+            var result = await scenario.Run(new() { SkipFriendMap = true });
+            Check(result.Hires == 0 && scenario.FriendReads == 2 && scenario.Hired.Count == 0, "fast mode rejects price increases and unavailable workers");
+        }
+        using (var scenario = new Scenario())
+        {
+            scenario.Spy.AddRange(["a", "me", "stranger"]);
+            scenario.AfterList = () => scenario.Spy.Remove("c");
+            var result = await scenario.Run(new() { SkipFriendMap = true }, TaskKind.Wolves);
+            Check(result.Wolves == 1 && scenario.Visits.Single() == "a" && scenario.Maps.Count == 0 && scenario.FriendReads == 0,
+                "fast wolf rechecks self list but never loads a friend or map");
+        }
         using (var scenario = new Scenario { Slots=0 })
         {
             var r = await scenario.Run(new(),execute:false);
@@ -52,8 +85,11 @@ static class TaskParity
         }
         foreach(var opt in new[]{new TaskOptions{Budget=700},new TaskOptions{Reserve=19300}})
         {
-            using var scenario = new Scenario(); var r=await scenario.Run(opt);
+            using var scenario = new Scenario();
+            scenario.ListRow = f => Obj(("uid",f["uid"]),("level",f["level"]),("power",f["power"]));
+            var r=await scenario.Run(opt);
             Check(r.Hires==1 && r.Silver==690 && r.Wolves==0 && scenario.Hired.Single()=="d","budget and reserve");
+            Check(scenario.FriendReads == 2, "even without catch_by, skip profiles above budget at the cheapest rate");
         }
         using (var scenario = new Scenario { Rate=.2 })
         {
@@ -86,6 +122,8 @@ static class TaskParity
         public List<object?> Spy=["a","c"];
         public List<string> Hired=[],Maps=[],Visits=[];
         public Action<string>? OnMap;
+        public Func<Dictionary<string,object?>,Dictionary<string,object?>> ListRow = f => new(f);
+        public Action? AfterList;
         public Task<Reply>? PendingRead;
         public int FriendReads;
         public Dictionary<string,Dictionary<string,object?>> Friends = new()
@@ -105,7 +143,10 @@ static class TaskParity
                 case "user.get":
                     if (id.Length > 0 && ++FriendReads == 1 && PendingRead != null) return PendingRead;
                     data=id.Length>0?Friends[id]:Obj(("uid","me"),("gold",20000),("slave_max",Slots),("visit_fids",Spy.ToList()));break;
-                case "user.get_friends": data=Friends.Values.Cast<object?>().Concat([Friends["a"]]).ToList();break;
+                case "user.get_friends":
+                    data=Friends.Values.Append(Friends["a"]).Select(ListRow).Cast<object?>().ToList();
+                    AfterList?.Invoke();
+                    break;
                 case "user.get_slaves": data=Roster();break;
                 case "user.get_umap": Maps.Add(id); OnMap?.Invoke(id); data=Obj();break;
                 case "user.catch_slave": Hired.Add(Id(args.Get("slave_id")));data=Roster();break;

@@ -14,6 +14,7 @@ public sealed record TaskOptions
     public long MinPower { get; set; } = 100;
     public int MaxHires { get; set; } = 3;
     public int MaxWolves { get; set; } = 60;
+    public bool SkipFriendMap { get; set; }
     public bool MineWhitelistOnly { get; set; }
     public string MineFriendUids { get; set; } = "";
 
@@ -82,32 +83,43 @@ public static class FriendTasks
         return new(full, grab, cost, rate);
     }
     public static Offer? Quote(Dictionary<string, object?> friend, string owner, DateTimeOffset now, Rules config, TaskOptions opt)
+        => Assess(friend, owner, now, config, opt).Offer;
+
+    // A partial friend-list row is not evidence of ineligibility. Only a profile can resolve unknowns.
+    static (bool Known, Offer? Offer) Assess(Dictionary<string, object?> friend, string owner, DateTimeOffset now, Rules config, TaskOptions opt, long available = long.MaxValue)
     {
         var level = Number(friend.Get("level")); var power = Number(friend.Get("power"));
-        var state = friend.Get("catch_by") is List<object?> { Count: 0 } ? Obj() : friend.Get("catch_by") as Dictionary<string, object?>;
-        if (level < 1 || power < 1 || power < opt.MinPower || state is null) return null;
+        if (power >= 0 && power < opt.MinPower) return (true, null);
+        // Even a sparse roster may rule out a hire at the cheapest possible (free friend) rate.
+        double price = ((double)config.Base + level) * power;
+        if (level > 0 && power > 0 && Math.Floor(price * config.Rate + 0.5) > available) return (true, null);
         var raw = friend.Get("can_catch"); bool allowed = raw is true || Number(raw) == 1;
-        if (raw != null && !allowed) return null;
+        if (raw != null && !allowed) return (raw is false || Number(raw) == 0, null);
+        var state = friend.Get("catch_by") is List<object?> { Count: 0 } ? Obj() : friend.Get("catch_by") as Dictionary<string, object?>;
+        if (state is null) return (false, null);
         bool takeover = false;
         if (state.Get("uid") is not null)
         {
             var master = Id(state.Get("uid"));
-            if (master.Length == 0 || state.Get("time") is not DateTimeOffset time) return null;
+            if (master.Length == 0 || state.Get("time") is not DateTimeOffset time) return (false, null);
             var minutes = (now - time).TotalMinutes;
-            if (minutes < config.Grab) return null;
+            if (minutes < config.Grab) return (true, null);
             if (minutes < config.Full)
             {
-                if (opt.Strategy == Strategy.DiscountOnly || master == owner || !allowed) return null;
+                if (opt.Strategy == Strategy.DiscountOnly || master == owner) return (true, null);
+                if (!allowed) return (false, null);
                 takeover = true;
             }
-            else if (master == owner && state.Get("cold_time") is not null &&
-                (state.Get("cold_time") is not DateTimeOffset cold || cold > now)) return null;
+            else if (master == owner && state.Get("cold_time") is not null)
+            {
+                if (state.Get("cold_time") is not DateTimeOffset cold) return (false, null);
+                if (cold > now) return (true, null);
+            }
         }
-        if (opt.Strategy == Strategy.DiscountOnly && config.Rate != 0.1) return null;
-        double price = ((double)config.Base + level) * power;
-        if (!double.IsFinite(price) || price > 9007199254740991d) return null;
+        if (opt.Strategy == Strategy.DiscountOnly && config.Rate != 0.1) return (true, null);
+        if (level < 1 || power < 1 || !double.IsFinite(price) || price > 9007199254740991d) return (false, null);
         var rate = takeover ? 1 : config.Rate;
-        return new(level, power, takeover, rate, (long)Math.Floor(price * rate + 0.5));
+        return (true, new(level, power, takeover, rate, (long)Math.Floor(price * rate + 0.5)));
     }
     static HashSet<string> Owned(object? data)
     {
@@ -168,8 +180,10 @@ public static class FriendTasks
             spies = Data.Array(self.Get("visit_fids")).Select(Id).Where(x => x.Length > 0 && x != owner).ToHashSet();
             if (spies.Count == 0 || opt.MaxWolves == 0) return new(0, 0, 0, 0);
         }
-        var payload = (await Call("user.get_friends", Obj(("uid", owner)))).Data;
-        var friends = ParseFriends(payload, owner);
+        var listArgs = Obj(("uid", owner));
+        if (worker) listArgs["force_update"] = true; // FriendPanelFun's explicit refresh.
+        var list = await Call("user.get_friends", listArgs);
+        var friends = ParseFriends(list.Data, owner);
         var ranked = worker
             ? friends.OrderBy(x => Number(x.Value.Get("level")) < 1)
                 .ThenBy(x => opt.Strategy == Strategy.LowLevel ? Number(x.Value.Get("level")) : -Number(x.Value.Get("level")))
@@ -179,23 +193,29 @@ public static class FriendTasks
         log(worker
             ? $"好友 {ranked.Length} 人，正在按雇佣条件筛选"
             : $"好友 {friends.Count} 人，目标间谍狼 {ranked.Length} 只");
-        int failures = 0, checkedFriends = 0;
+        if (execute && opt.SkipFriendMap) log("快速模式：不进入好友地图，仍在提交前核对目标");
+        int failures = 0, checkedFriends = 0, filtered = 0;
         using var progress = new PeriodicTimer(TimeSpan.FromSeconds(5));
         var tick = progress.WaitForNextTickAsync().AsTask();
         for (int index = 0; index < ranked.Length; index++)
         {
             stop.ThrowIfCancellationRequested();
             var (uid, summary) = ranked[index];
+            Offer? offer = null;
             if (worker)
             {
                 if (hires >= slots || silver >= funds) break;
-                var power = Number(summary.Get("power"));
-                if (roster.Contains(uid) || (power >= 0 && power < opt.MinPower)) continue;
+                if (roster.Contains(uid)) continue;
+                var estimate = Assess(summary, owner, list.Now, config!, opt, funds - silver);
+                offer = estimate.Offer;
+                if (estimate.Known && (offer == null || offer.Cost > funds - silver)) { filtered++; continue; }
             }
-            Offer? offer = null; var label = SafeName(summary.Get("name")); if (label.Length == 0) label = "好友 " + uid;
+            var label = SafeName(summary.Get("name")); if (label.Length == 0) label = "好友 " + uid;
             try
             {
-                if (execute || worker)
+                // Preview can use a complete list quote. Never hire on a list quote alone.
+                bool needProfile = worker ? (execute || offer == null) : (execute && !opt.SkipFriendMap);
+                if (needProfile)
                 {
                     void ReportProgress() => log($"正在核对第 {index + 1}/{ranked.Length} 位好友，已读取 {checkedFriends} 人" +
                         (slots == 0 ? "" : $"，{(execute ? "已" : "预计")}雇佣 {hires}/{slots} 人"));
@@ -214,15 +234,24 @@ public static class FriendTasks
                     var profile = await read; var friend = Row(profile.Data);
                     if (Id(friend.Get("uid")) != uid) throw new InvalidDataException("好友资料与目标不符");
                     checkedFriends++;
-                    if (worker) offer = Quote(friend, owner, profile.Now, config!, opt);
+                    if (worker)
+                    {
+                        var fresh = Quote(friend, owner, profile.Now, config!, opt);
+                        if (offer != null && fresh != null && (fresh.Cost > offer.Cost || fresh.Rate > offer.Rate))
+                        {
+                            log(label + " 报价高于好友列表，跳过雇佣");
+                            fresh = null;
+                        }
+                        offer = fresh;
+                    }
                     var name = SafeName(friend.Get("name")); if (name.Length > 0) label = name;
                 }
                 if (offer != null && offer.Cost > funds - silver) offer = null;
                 if (worker && offer == null) { failures = 0; continue; }
                 if (execute)
                 {
-                    await Call("user.get_umap", Obj(("uid", uid)));
-                    if (offer != null && config != null)
+                    if (!opt.SkipFriendMap) await Call("user.get_umap", Obj(("uid", uid)));
+                    if (!opt.SkipFriendMap && offer != null && config != null)
                     {
                         var latest = await Call("user.get", Obj(("uid", uid))); var current = Row(latest.Data);
                         if (Id(current.Get("uid")) != uid) throw new InvalidDataException("好友资料与目标不符");
@@ -259,6 +288,7 @@ public static class FriendTasks
                 wolves++; log(label + (execute ? " 已确认敲狼" : " 预计敲狼"));
             }
         }
+        if (worker) log($"好友列表直接排除 {filtered} 人，逐人核对 {checkedFriends} 人");
         return new(hires, silver, wolves, skipped);
     }
 }
