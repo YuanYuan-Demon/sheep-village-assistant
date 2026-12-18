@@ -223,14 +223,13 @@ public static class FriendTasks
         if (worker) listArgs["force_update"] = true; // FriendPanelFun's explicit refresh.
         var list = await Call("user.get_friends", listArgs);
         var friends = ParseFriends(list.Data, owner);
-        var ranked = worker
-            ? opt.Order == HireOrder.HighPower
-                ? friends.OrderByDescending(x => Number(x.Value.Get("power"))).ThenByDescending(x => Number(x.Value.Get("level"))).ToArray()
-                : friends.OrderBy(x => Number(x.Value.Get("level")) < 1)
-                    .ThenBy(x => opt.Order == HireOrder.LowLevel ? Number(x.Value.Get("level")) : -Number(x.Value.Get("level")))
-                    .ThenByDescending(x => Number(x.Value.Get("power"))).ToArray()
-            : friends.Where(x => spies.Contains(x.Key)).OrderByDescending(x => Number(x.Value.Get("power")))
-                .ThenByDescending(x => Number(x.Value.Get("level"))).Take(opt.MaxWolves).ToArray();
+        var candidates = worker ? friends : friends.Where(x => spies.Contains(x.Key));
+        var ordered = !worker || opt.Order == HireOrder.HighPower
+            ? candidates.OrderByDescending(x => Number(x.Value.Get("power"))).ThenByDescending(x => Number(x.Value.Get("level")))
+            : candidates.OrderBy(x => Number(x.Value.Get("level")) < 1)
+                .ThenBy(x => opt.Order == HireOrder.LowLevel ? Number(x.Value.Get("level")) : -Number(x.Value.Get("level")))
+                .ThenByDescending(x => Number(x.Value.Get("power")));
+        var ranked = (worker ? ordered : ordered.Take(opt.MaxWolves)).ToArray();
         log(worker
             ? $"好友 {ranked.Length} 人，正在按雇佣条件筛选"
             : $"好友 {friends.Count} 人，目标间谍狼 {ranked.Length} 只");
