@@ -1,6 +1,6 @@
 using static SheepAssistant.Core.Amf;
 namespace SheepAssistant.Core;
-public sealed class DemoSession(string uid) : IGameSession
+public sealed class DemoSession(string uid, bool loginRewardAvailable = false) : IGameSession
 {
     readonly DateTimeOffset now = DateTimeOffset.Parse("2026-12-16T00:00:00Z");
     readonly Dictionary<string, object?> slaves = Obj();
@@ -30,7 +30,9 @@ public sealed class DemoSession(string uid) : IGameSession
                     ("build_cost", Obj(("a", 20), ("b", 2.543), ("c", .015))), ("build_val", Obj(("a", 75), ("b", 18), ("c", 10.343))))))))),
                 ("camp_system_simple", Obj(("create_mine_help_friends_num", 2), ("create_mine_help_max", 3), ("camp_need_user_level", 5),
                     ("mine_rate", Obj(("1", Obj(("need_time", 240))), ("2", Obj(("need_time", 480))), ("3", Obj(("need_time", 720)))))))),
-            "user.get" => args.TryGetValue("uid", out var f) ? Friend(Data.Id(f)) : Obj(("uid", uid), ("name", "离线角色"), ("level", 50), ("mid", "m2"), ("power", 50), ("gold", gold), ("slave_max", 3), ("visit_fids", spies.ToList()), ("bonus_fids", claims.ToList())),
+            "user.get" => args.TryGetValue("uid", out var f) ? Friend(Data.Id(f)) : Obj(("uid", uid), ("name", "离线角色"), ("level", 50), ("mid", "m2"), ("power", 50), ("gold", gold), ("slave_max", 3), ("visit_fids", spies.ToList()), ("bonus_fids", claims.ToList()),
+                ("everyday_gift_list", loginRewardAvailable ? Obj(("hit_gift", new List<object?> { Obj(("gold", 100)) })) : null)),
+            "user.everyday_gift" when loginRewardAvailable => ClaimLoginReward(),
             "user.get_friends" => Obj(("friends", new[] { "a", "b", "c", "d" }.Select(x => (object?)Friend(x)).ToList())),
             "user.get_slaves" => Obj(("slaves", slaves)),
             "user.get_camp" => args.TryGetValue("uid", out var campUid)
@@ -47,6 +49,13 @@ public sealed class DemoSession(string uid) : IGameSession
             _ => throw new InvalidOperationException("未知模拟请求")
         };
         return Task.FromResult(new Reply(data, now));
+    }
+
+    bool ClaimLoginReward()
+    {
+        loginRewardAvailable = false;
+        gold += 100;
+        return true;
     }
 
     Dictionary<string, object?> OwnMine() => mineDone is { } done ? Obj(("done_time", done)) : Obj();

@@ -16,7 +16,7 @@
           <Button Content="浏览器登录" Command="{Binding LoginCommand}" CommandParameter="browser" />
           <Button Content="退出登录" Command="{Binding AccountActionCommand}" CommandParameter="logout" />
         </WrapPanel>
-        <TextBlock Classes="note" Text="登录不执行队列。更换账号后将按游戏 UID 切换或新建配置。需要安全提问时请使用浏览器。" />
+        <TextBlock Classes="note" Text="登录会自动领取每日奖励，不运行队列。更换账号后按 UID 切换或新建配置。需要安全提问时请使用浏览器。" />
         <Separator />
         <WrapPanel>
           <Button Content="上移" Command="{Binding MoveAccountCommand}" CommandParameter="up" />

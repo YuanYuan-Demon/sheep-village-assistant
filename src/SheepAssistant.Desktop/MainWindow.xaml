@@ -189,7 +189,7 @@
               <PasswordBox Grid.Column="2" Grid.Row="1" Style="{StaticResource Secret}" x:Name="Password"/>
               <Button Grid.Column="3" Grid.Row="1" x:Name="LoginButton" Style="{StaticResource Primary}" Tag="&#xE8D7;"
                       Width="92" Height="36" Margin="12,0,0,0" Padding="0" Content="登录" Click="VerifyAccountClick"
-                      ToolTip="仅登录当前账号并核对角色，不运行任务"/>
+                      ToolTip="登录并核对角色，自动领取每日奖励，不运行任务队列"/>
             </Grid>
           </Grid>
         </Border>

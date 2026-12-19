@@ -343,18 +343,14 @@ public static class FriendTasks
 
 public sealed class SessionVerificationFailure(string message) : InvalidOperationException(message);
 public sealed class SessionIdentityMismatch(string message) : InvalidOperationException(message);
-public sealed class AccountSessions : IDisposable
+public sealed partial class AccountSessions : IDisposable
 {
     readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, (IGameSession Session, string Uid)> sessions = new();
     readonly object attachLock = new();
     public bool IsReady(Guid id, string uid) => sessions.TryGetValue(id, out var s) && s.Uid == uid && uid.Length > 0;
     public bool IsCurrent(Guid id, string uid, IGameSession session) => sessions.TryGetValue(id, out var s) && s.Uid == uid && ReferenceEquals(s.Session, session);
-    public async Task<(string Uid, string Name)> IdentifyAsync(IGameSession session, CancellationToken stop)
-    {
-        var row = Row((await session.CallAsync("user.get", null, stop)).Data); var uid = Id(row.Get("uid"));
-        if (uid.Length == 0) throw new InvalidDataException("无法核对游戏 UID");
-        return (uid, SafeName(row.Get("name")));
-    }
+    public async Task<LoginIdentity> IdentifyAsync(IGameSession session, CancellationToken stop)
+        => new(session, await session.CallAsync("user.get", null, stop));
     // Only attach a session to the profile matching its verified game UID.
     public void Attach(AccountProfile profile, IGameSession session, string verifiedUid)
     {
@@ -365,10 +361,11 @@ public sealed class AccountSessions : IDisposable
             Detach(profile.Id); sessions[profile.Id] = (session, verifiedUid);
         }
     }
-    public async Task<IGameSession> SwitchAsync(AccountProfile profile, CancellationToken stop)
+    public async Task<IGameSession> SwitchAsync(AccountProfile profile, CancellationToken stop,
+        bool claimLoginReward = false, Action<string>? log = null)
     {
         if (!sessions.TryGetValue(profile.Id, out var s) || s.Uid != profile.ExpectedUid) throw new InvalidOperationException("账号尚未登录：" + profile.Name);
-        (string Uid, string Name) actual;
+        LoginIdentity actual;
         try { actual = await IdentifyAsync(s.Session, stop); }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { throw; }
         catch { Detach(profile.Id); throw new SessionVerificationFailure("账号会话未通过验证，请重新登录：" + profile.Name); }
@@ -377,6 +374,7 @@ public sealed class AccountSessions : IDisposable
             Detach(profile.Id);
             throw new SessionIdentityMismatch("账号 UID 不一致，停止：" + profile.Name);
         }
+        if (claimLoginReward) await ClaimLoginRewardAsync(profile, actual, log, stop);
         return s.Session;
     }
     public void Detach(Guid id) { if (sessions.TryRemove(id, out var s)) s.Session.Dispose(); }
@@ -418,7 +416,7 @@ public sealed class QueueRunner(AccountSessions sessions, TaskRegistry? registry
                     foreach (var task in p.Tasks) handlers.Resolve(task.Kind).Validate(task);
                     if (prepare != null) await prepare(p,stop);
                     stop.ThrowIfCancellationRequested();
-                    var session = await sessions.SwitchAsync(p,stop);
+                    var session = await sessions.SwitchAsync(p, stop, claimLoginReward: execute, log: Write);
                     foreach (var t in p.Tasks)
                     {
                         stop.ThrowIfCancellationRequested();

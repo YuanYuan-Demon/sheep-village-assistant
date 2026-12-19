@@ -65,7 +65,7 @@ public sealed class RpcSession(GatewayConfig config, Func<byte[], string, int, C
 {
     static readonly HashSet<string> Reads = ["sys.get_config", "user.get", "user.get_friends", "user.get_slaves", "user.get_camp"];
     // Loading a friend's map may credit the daily visit bonus. Never replay an ambiguous visit.
-    static readonly HashSet<string> Writes = ["user.catch_slave", "user.visit_friend", "user.get_umap", "camp.help_create_mine",
+    static readonly HashSet<string> Writes = ["user.everyday_gift", "user.catch_slave", "user.visit_friend", "user.get_umap", "camp.help_create_mine",
         "camp.create_mine", "camp.drop_mine", "umap.upgrade_building"];
     readonly SemaphoreSlim gate = new(1, 1);
     long seq;
@@ -74,6 +74,8 @@ public sealed class RpcSession(GatewayConfig config, Func<byte[], string, int, C
     {
         bool read = Reads.Contains(method) || (method == "user.get_umap" && args == null);
         if (!read && !Writes.Contains(method)) throw new InvalidOperationException("未知 RPC");
+        if (method == "user.everyday_gift" && args is { Count: > 0 })
+            throw new InvalidDataException("每日登录奖励仅限当前角色，无需参数");
         if (method == "camp.drop_mine" && args is { Count: > 0 })
             throw new InvalidDataException("取消挖掘只适用于自己的矿山");
         if (method == "camp.create_mine" && (args == null || args.Count != 2 || args.Get("rate") is not ("1" or "2" or "3") ||

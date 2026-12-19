@@ -46,6 +46,7 @@ Check(attempts == 1, "writes must not retry");
 attempts = 0;
 await Fails(() => rpc.CallAsync("user.get_umap", Obj(("uid", "b")), ct), "visit receipt lost");
 Check(attempts == 1, "entering a friend's map must not retry");
+await LoginRewardChecks.RunAsync(config);
 await VisitRewardChecks.RunAsync(config);
 await MineHelpChecks.RunAsync(config);
 await MineExcavationChecks.RunAsync(config);

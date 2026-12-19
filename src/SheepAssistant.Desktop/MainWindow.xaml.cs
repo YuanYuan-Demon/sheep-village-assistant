@@ -401,7 +401,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         (LoginMethod Method, string User, string? PasswordToSave, CookieContainer Cookies)? login = null)
     {
         var source = selected ?? throw new InvalidOperationException("请选择账号配置");
-        var (uid, name) = await sessions.IdentifyAsync(session, ct);
+        var identity = await sessions.IdentifyAsync(session, ct);
+        var (uid, name) = identity;
         ct.ThrowIfCancellationRequested();
         var existing = profiles.FirstOrDefault(x => x.ExpectedUid == uid);
         var added = existing == null && source.ExpectedUid.Length != 0;
@@ -434,6 +435,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         var action = existing == null ? "，已创建角色配置" : p == source ? "" : "，已切换到已有配置";
         LogAccount(p, $"登录成功{action} · {name} · UID {uid}");
         if (added && !p.Enabled) LogAccount(p, "定时任务已开启，新账号暂未勾选。");
+        await sessions.ClaimLoginRewardAsync(p, identity, line => LogAccount(p, line), ct);
         if (login is not { } credentials) return;
         Remember.IsChecked = credentials.PasswordToSave != null;
         try

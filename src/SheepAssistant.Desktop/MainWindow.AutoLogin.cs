@@ -28,7 +28,7 @@ public partial class MainWindow
         {
             // Never reuse this profile's cookie when the user entered a different account.
             if (input.RememberLogin && profile.Username == user && profile.Method == input.Method &&
-                await ResumeSavedAsync(profile,ct)) return;
+                await ResumeSavedAsync(profile, ct, claimLoginReward: true)) return;
             if (user.Length == 0) throw new InvalidOperationException("请填写" + LoginLabel.Text);
             if (password.Length == 0) throw new InvalidOperationException("请填写密码");
             var (session,cookies) = await signIn(input,password,false,ct);
@@ -48,7 +48,7 @@ public partial class MainWindow
         catch { LogAccount(p,"未能保存论坛登录状态。"); }
     }
 
-    async Task<bool> ResumeSavedAsync(AccountProfile p, CancellationToken ct)
+    async Task<bool> ResumeSavedAsync(AccountProfile p, CancellationToken ct, bool claimLoginReward = false)
     {
         var jar = store.RestoreSession(p, out var until);
         if (jar == null) return false;
@@ -62,16 +62,18 @@ public partial class MainWindow
             jar = form.SessionCookies;
         }
         catch (ForumSessionExpired) { store.ForgetSession(p.Id); return false; }
-        await AttachRestoredAsync(p,session,jar,until,ct);
+        await AttachRestoredAsync(p, session, jar, until, ct, claimLoginReward);
         return true;
     }
 
     async Task AttachRestoredAsync(AccountProfile p, IGameSession session, CookieContainer cookies,
-        DateTimeOffset? until, CancellationToken ct)
+        DateTimeOffset? until, CancellationToken ct, bool claimLoginReward = false)
     {
+        LoginIdentity identity;
         try
         {
-            var (uid, _) = await sessions.IdentifyAsync(session,ct);
+            identity = await sessions.IdentifyAsync(session, ct);
+            var uid = identity.Uid;
             ct.ThrowIfCancellationRequested();
             var original = profiles.Single(x => x.Id == p.Id);
             if (original.ExpectedUid != p.ExpectedUid || original.Username != p.Username || original.Method != p.Method ||
@@ -99,6 +101,7 @@ public partial class MainWindow
         loggedOut.Remove(p.Id);
         UpdateIdentity();
         LogAccount(p,"登录成功，已核对游戏角色。");
+        if (claimLoginReward) await sessions.ClaimLoginRewardAsync(p, identity, line => LogAccount(p, line), ct);
         if (!p.RememberLogin) return;
         try { store.SaveSession(p,cookies,until); }
         catch { LogAccount(p,"本次已登录，但未能保存下次使用的登录状态。"); }

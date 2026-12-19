@@ -202,7 +202,8 @@ public sealed partial class ShellViewModel
             var result = saved ?? (browser ? await workspace.Login.BrowserAsync(source, ct) : await AuthenticateAsync(input, secret, false, ct));
             try
             {
-                var (uid, name) = await sessions.IdentifyAsync(result.Session, ct);
+                var identity = await sessions.IdentifyAsync(result.Session, ct);
+                var (uid, name) = identity;
                 ct.ThrowIfCancellationRequested();
                 if (saved != null && source.ExpectedUid.Length > 0 && source.ExpectedUid != uid)
                 {
@@ -240,6 +241,7 @@ public sealed partial class ShellViewModel
                 }
                 catch { Log(p, "登录成功，但本机凭据保存或清理失败"); }
                 Status = $"已核对 {p.Name} · UID {uid}"; Log(p, Status);
+                await sessions.ClaimLoginRewardAsync(p, identity, line => Log(p, line), ct);
             }
             catch { result.Session.Dispose(); throw; }
         });

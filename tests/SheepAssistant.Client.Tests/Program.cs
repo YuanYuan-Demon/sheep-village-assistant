@@ -27,7 +27,7 @@ static class Program
         {
             if (Captcha) await challenge([1, 2, 3], token);
             token.ThrowIfCancellationRequested();
-            var session = new DemoSession(Uid);
+            var session = new DemoSession(Uid, loginRewardAvailable: true);
             Sessions.Add(session);
             return new(session, new());
         }
@@ -149,9 +149,12 @@ static class Program
         Check(store.Load().Single().Username == "fake", "unverified login cannot overwrite UID binding");
         login.Uid = "202"; await vm.LoginCommand.ExecuteAsync("password");
         Check(vm.Accounts.Count == 2 && vm.Current.Profile.ExpectedUid == "202" && vm.Accounts[0].Tasks.Count == 6, "manual UID switch isolates tasks");
+        Check(login.Sessions.Last().Calls.SequenceEqual(["user.get", "user.everyday_gift"]) &&
+            vm.Lines.Any(line => line.Contains("已领取每日登录奖励") && line.Contains("银币 ×100")), "manual login claims and logs the verified role's daily reward");
         vm.User = "fake"; vm.Password = "fake3"; login.Uid = "101";
         await vm.LoginCommand.ExecuteAsync("password");
         Check(vm.Current.Tasks.Count == 6 && vm.Accounts.Count == 2, "existing UID selected");
+        Check(login.Sessions.Last().Calls.SequenceEqual(["user.get", "user.everyday_gift"]), "preview and frontline query leave the daily reward for manual login");
         await vm.AccountActionCommand.ExecuteAsync("logout");
         vm.Password = "fake"; login.Uid = "wrong";
         await vm.RunCommand.ExecuteAsync("preview");

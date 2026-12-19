@@ -550,18 +550,20 @@ static class Program
         var tasks = (DataGrid)window.FindName("Tasks");
         var username = (TextBox)window.FindName("Username");
         AccountProfile Current() => (AccountProfile)accounts.SelectedItem;
+        var rewarded = new HashSet<string>();
         void Login(string uid, string? email = null, string? save = null)
         {
-            var game = new DemoSession(uid);
+            var game = new DemoSession(uid, loginRewardAvailable: uid != "D");
             try
             {
                 vm.RunExclusiveAsync(ct => window.CompleteLoginAsync(game,ct,
                     email == null ? null : (LoginMethod.Email,email,save,cookies))).GetAwaiter().GetResult();
             }
             catch { game.Dispose(); throw; }
-            Check(game.Calls.SequenceEqual(["user.get"]) && Current().ExpectedUid == uid &&
+            string[] expected = uid != "D" && rewarded.Add(uid) ? ["user.get", "user.everyday_gift"] : ["user.get"];
+            Check(game.Calls.SequenceEqual(expected) && Current().ExpectedUid == uid &&
                 vm.ReadyAccounts.Contains(Current().Id) && ReferenceEquals(tasks.ItemsSource,Current().Tasks),
-                "manual login selects verified account, refreshes tasks and performs no writes");
+                "manual login selects verified account and only claims an available daily reward once");
         }
         username.Text = "other";
         Check(((PasswordBox)window.FindName("Password")).Password.Length == 0 && Current().Username == "one",
