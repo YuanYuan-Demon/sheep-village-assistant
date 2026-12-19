@@ -39,23 +39,55 @@ internal sealed class MineExcavation : ITaskHandler
         int hours = spec.Options.MineHours;
         var duration = TimeSpan.FromHours(hours);
         var rate = (hours / 4).ToString(CultureInfo.InvariantCulture);
+        bool harvested = false;
         TaskResult Result(string message) => new(0, 0, 0, 0)
         {
             Preview = !execute,
-            MineSummary = (execute ? "挖掘矿山" : "挖掘矿山预览") + " · " + message
+            MineSummary = (execute ? "挖掘矿山" : "挖掘矿山预览") + " · " + (harvested ? "已领取矿山奖励，" : "") + message
         };
         Task<Reply> Call(string method, Dictionary<string, object?>? args = null)
         {
             stop.ThrowIfCancellationRequested();
             return session.CallAsync(method, args, stop);
         }
-        async Task<(DateTimeOffset? Done, DateTimeOffset Now)> ReadMine()
+        async Task<(DateTimeOffset? Done, DateTimeOffset Now, Dictionary<string, object?> Camp)> ReadMine()
         {
             var reply = await Call("user.get_camp");
             var camp = Owned(reply, owner);
             if (!camp.ContainsKey("mine") && !camp.ContainsKey("records") && !camp.ContainsKey("manors") && !camp.ContainsKey("uid"))
                 throw new InvalidDataException("营地回执缺少矿山状态");
-            return (DoneTime(camp), reply.Now);
+            return (DoneTime(camp), reply.Now, camp);
+        }
+
+        async Task<bool> FinishRound(DateTimeOffset expected, bool allowDrop)
+        {
+            Owned(await Call("user.get"), owner, requireUid: true);
+            var current = await ReadMine();
+            if (current.Done != expected) return false;
+            if (expected > current.Now)
+            {
+                if (!allowDrop) return false;
+                var dropped = Owned(await Call("camp.drop_mine"), owner);
+                if (!dropped.ContainsKey("mine") || DoneTime(dropped) != null || (await ReadMine()).Done != null)
+                    throw new InvalidOperationException("未能确认取消挖掘，请核对游戏状态");
+                log("已确认取消本轮挖掘，原进度已放弃");
+                return true;
+            }
+
+            // CenterPanel.open_mine passes the existing loss record, not a target UID.
+            var mine = Row(current.Camp.Get("mine"));
+            bool taken = mine.Get("steal_fid") != null;
+            long count = taken ? Number(mine.Get("steal_num")) : 0;
+            if (count is < 0 or > int.MaxValue) throw new InvalidDataException("无法确认矿山已被取走的数量");
+            var receipt = Owned(await Call("camp.harvest_mine", Obj(("isSteal", taken), ("stealNum", (int)count))), owner);
+            if (!receipt.ContainsKey("mine") || DoneTime(receipt) != null)
+                throw new InvalidOperationException("矿山奖励回执异常，未重新开工，请核对游戏状态");
+            var after = await ReadMine();
+            if (!after.Camp.ContainsKey("mine") || after.Done != null)
+                throw new InvalidOperationException("未能确认矿山奖励已领取，未重新开工，请核对游戏状态");
+            harvested = true;
+            log("已领取矿山奖励：" + new RewardLog().Record(receipt.Get("harvest_properties")));
+            return true;
         }
 
         var self = Owned(await Call("user.get"), owner, requireUid: true);
@@ -66,10 +98,16 @@ internal sealed class MineExcavation : ITaskHandler
         if (level >= 0 && level < unlockLevel)
             return Result($"营地需要 {unlockLevel} 级，已跳过");
 
-        var (done, now) = await ReadMine();
-        if (done <= now) return Result("本轮已挖完，请在游戏内领取后再开启新一轮");
+        var initial = await ReadMine();
+        var done = initial.Done;
+        if (done is { } finish && finish <= initial.Now)
+        {
+            if (!execute) return Result($"本轮已挖完，执行时将领取矿山奖励，再检查苦工能否开工 {hours} 小时");
+            if (!await FinishRound(finish, allowDrop: false)) return Result("矿山状态已变化，已跳过");
+            done = null;
+        }
         if (!spec.Options.RestartActiveMine && done is { } currentDone)
-            return Result($"矿山正在挖掘，剩余 {Frontline.Duration(currentDone - now)}，保留当前挖掘并跳过");
+            return Result($"矿山正在挖掘，剩余 {Frontline.Duration(currentDone - initial.Now)}，保留当前挖掘并跳过");
 
         var rates = Row(campConfig.Get("mine_rate"));
         if (Number(Row(rates.Get(rate)).Get("need_time")) != hours * 60)
@@ -96,18 +134,11 @@ internal sealed class MineExcavation : ITaskHandler
 
         if (done is { } activeDone)
         {
-            Owned(await Call("user.get"), owner, requireUid: true);
-            var rechecked = await ReadMine();
-            if (rechecked.Done != activeDone || rechecked.Done <= rechecked.Now)
+            if (!await FinishRound(activeDone, allowDrop: spec.Options.RestartActiveMine))
                 return Result("矿山状态已变化，已跳过");
-
-            var dropped = Owned(await Call("camp.drop_mine"), owner);
-            if (!dropped.ContainsKey("mine") || DoneTime(dropped) != null || (await ReadMine()).Done != null)
-                throw new InvalidOperationException("未能确认取消挖掘，请核对游戏状态");
-            log("已确认取消本轮挖掘，原进度已放弃");
             workers = await EligibleWorkers(includeWorking: false);
             if (workers.Length == 0)
-                return Result($"本轮已取消，目前没有可工作满 {hours} 小时的空闲苦工");
+                return Result((harvested ? "" : "本轮已取消，") + $"目前没有可工作满 {hours} 小时的空闲苦工");
         }
 
         if ((await ReadMine()).Done != null) return Result("矿山已有一轮挖掘，已跳过");

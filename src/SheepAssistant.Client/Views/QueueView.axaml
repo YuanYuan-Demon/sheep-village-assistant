@@ -133,7 +133,7 @@
                 </ItemsControl>
               </StackPanel>
               <StackPanel IsVisible="{Binding Draft.Mine}" Spacing="7">
-                <TextBlock Classes="note" Text="挖掘时长" />
+                <TextBlock Classes="note" Text="挖掘时长 · 已完工时先领奖再开工" />
                 <ComboBox ItemsSource="{x:Static c:TaskDraft.Durations}" SelectedIndex="{Binding Draft.Hours}" />
                 <Button Command="{Binding ToggleRestartCommand}" HorizontalAlignment="Stretch">
                   <StackPanel><TextBlock IsVisible="{Binding !Draft.Restart}" Text="忙时跳过 · 点击启用取消重开" />

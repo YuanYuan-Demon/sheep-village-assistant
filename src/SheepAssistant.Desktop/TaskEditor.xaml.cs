@@ -111,8 +111,8 @@ public partial class TaskEditor : UserControl
             TaskKind.Wolves => "只处理好友名单中的间谍狼",
             TaskKind.VisitRewards => "预览只估算奖励，不进入好友地图",
             TaskKind.MineExcavation => RestartActiveMine.IsChecked == true
-                ? "手动和定时执行都会取消正在进行的挖掘，放弃本轮进度和奖励。"
-                : "矿山空闲时开始挖掘，正在挖掘时跳过。",
+                ? "已完工先领奖。手动和定时执行都会取消未完工的挖掘，放弃本轮进度和奖励。"
+                : "已完工先领奖再开工，空闲时开工，正在挖掘时跳过。",
             _ => ""
         };
         if (kind == TaskKind.MineHelp) UpdateMineHint();

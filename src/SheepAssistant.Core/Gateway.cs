@@ -66,7 +66,7 @@ public sealed class RpcSession(GatewayConfig config, Func<byte[], string, int, C
     static readonly HashSet<string> Reads = ["sys.get_config", "user.get", "user.get_friends", "user.get_slaves", "user.get_camp"];
     // Loading a friend's map may credit the daily visit bonus. Never replay an ambiguous visit.
     static readonly HashSet<string> Writes = ["user.everyday_gift", "user.catch_slave", "user.visit_friend", "user.get_umap", "camp.help_create_mine",
-        "camp.create_mine", "camp.drop_mine", "umap.upgrade_building"];
+        "camp.create_mine", "camp.drop_mine", "camp.harvest_mine", "umap.upgrade_building"];
     readonly SemaphoreSlim gate = new(1, 1);
     long seq;
     long? lastLookupStart;
@@ -76,6 +76,9 @@ public sealed class RpcSession(GatewayConfig config, Func<byte[], string, int, C
         if (!read && !Writes.Contains(method)) throw new InvalidOperationException("未知 RPC");
         if (method == "user.everyday_gift" && args is { Count: > 0 })
             throw new InvalidDataException("每日登录奖励仅限当前角色，无需参数");
+        if (method == "camp.harvest_mine" && (args == null || args.Count != 2 || args.Get("isSteal") is not bool taken ||
+            args.Get("stealNum") is not int count || count < 0 || (!taken && count != 0)))
+            throw new InvalidDataException("矿山领取参数无效");
         if (method == "camp.drop_mine" && args is { Count: > 0 })
             throw new InvalidDataException("取消挖掘只适用于自己的矿山");
         if (method == "camp.create_mine" && (args == null || args.Count != 2 || args.Get("rate") is not ("1" or "2" or "3") ||
@@ -117,6 +120,9 @@ public sealed class RpcSession(GatewayConfig config, Func<byte[], string, int, C
                     foreach (var k in new[] { "uid", "fid", "slave_id" })
                         if (p.ContainsKey(k) && (rp.ContainsKey(k) || k == "fid" || method is "user.get_umap" or "user.get_camp") &&
                             Data.Id(rp.Get(k)) != Data.Id(p[k])) throw new InvalidDataException("回执目标不匹配");
+                    if (method == "camp.harvest_mine" && (!Equals(p["isSteal"], rp.Get("isSteal")) ||
+                        Data.Number(p["stealNum"]) != Data.Number(rp.Get("stealNum"))))
+                        throw new InvalidDataException("矿山领取回执与请求不符");
                     if (method == "umap.upgrade_building" &&
                         (!Equals(p.Get("place"), rp.Get("place")) || Data.Number(rp.Get("rise_lev")) != Data.Number(p.Get("rise_lev")) ||
                          p.Get("slave_ids") is not string[] workers || !Data.Array(rp.Get("slave_ids")).Select(Data.Id).SequenceEqual(workers)))
