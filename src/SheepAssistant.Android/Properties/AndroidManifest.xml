@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.INTERNET" />
+  <application android:label="羊村助手" android:icon="@drawable/sheep" android:allowBackup="false"
+               android:usesCleartextTraffic="false" android:fullBackupContent="false" android:supportsRtl="true" />
+</manifest>

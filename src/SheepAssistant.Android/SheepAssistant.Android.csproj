@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>28</SupportedOSPlatformVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationId>com.sheepassistant.mobile</ApplicationId>
+    <ApplicationTitle>羊村助手</ApplicationTitle>
+    <Version>1.0.5</Version>
+    <ApplicationVersion>6</ApplicationVersion>
+    <ApplicationDisplayVersion>1.0.5</ApplicationDisplayVersion>
+    <RuntimeIdentifiers>android-arm64;android-x64</RuntimeIdentifiers>
+    <AndroidPackageFormats>apk</AndroidPackageFormats>
+    <AndroidUseAssemblyStore>true</AndroidUseAssemblyStore>
+    <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
+    <PublishTrimmed>false</PublishTrimmed>
+    <RunAOTCompilation>false</RunAOTCompilation>
+    <!-- On .NET Android 36.1.2 the untrimmed Release build generated no JNI
+         entry for MobileApplication.n_onCreate on either ABI. Register callbacks
+         dynamically, as in Debug, rather than shipping an unusable marshal table. -->
+    <AndroidEnableMarshalMethods>false</AndroidEnableMarshalMethods>
+    <UseNativeHttpHandler>false</UseNativeHttpHandler>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../SheepAssistant.Client/SheepAssistant.Client.csproj" />
+    <AndroidResource Include="../SheepAssistant.Desktop/Assets/SheepAssistant.png" Link="Resources/drawable/sheep.png" />
+    <PackageReference Include="Avalonia.Android" Version="12.2.2" />
+  </ItemGroup>
+</Project>
