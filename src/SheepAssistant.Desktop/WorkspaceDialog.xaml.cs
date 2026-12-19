@@ -10,7 +10,8 @@ public partial class WorkspaceDialog : Wpf.Ui.Controls.FluentWindow
 
     internal UIElement Body { set => Card.Child = value; }
 
-    internal static bool ShowMessage(Window? owner, string title, string message, bool confirm = false, bool warning = false)
+    internal static bool ShowMessage(Window? owner, string title, string message, bool confirm = false, bool warning = false,
+        string? acceptText = null, string? keepText = null)
     {
         var dialog = new WorkspaceDialog { Title = title };
         if (owner != null)
@@ -58,13 +59,13 @@ public partial class WorkspaceDialog : Wpf.Ui.Controls.FluentWindow
         if (confirm)
             buttons.Children.Add(new Button
             {
-                Content = "取消", Style = (Style)dialog.FindResource("Action"),
-                Width = 76, Margin = new Thickness(0, 0, 9, 0), IsCancel = true
+                Content = keepText ?? "取消", Style = (Style)dialog.FindResource("Action"),
+                MinWidth = 76, Margin = new Thickness(0, 0, 9, 0), IsCancel = true, IsDefault = keepText != null
             });
         var accept = new Button
         {
-            Content = "确定", Style = (Style)dialog.FindResource("Primary"),
-            Width = 84, IsDefault = true, IsCancel = !confirm
+            Content = acceptText ?? "确定", Style = (Style)dialog.FindResource("Primary"),
+            MinWidth = 84, IsDefault = keepText == null, IsCancel = !confirm
         };
         accept.Click += (_, _) => dialog.DialogResult = true;
         buttons.Children.Add(accept);

@@ -126,6 +126,8 @@ static class Program
                       (((StackPanel)panel.FindName("Wolves")).Visibility == Visibility.Visible) == (kind == TaskKind.Wolves), "task settings visibility");
                 Check((((Grid)panel.FindName("MineSettings")).Visibility == Visibility.Visible) == (kind == TaskKind.MineHelp),
                     "mine settings visibility");
+                Check((((StackPanel)panel.FindName("ExcavationSettings")).Visibility == Visibility.Visible) == (kind == TaskKind.MineExcavation),
+                    "excavation settings visibility");
                 Check(panel.FindName("SkipFriendMap") == null, "map skipping is built in");
                 if (kind == TaskKind.Workers)
                 {
@@ -134,6 +136,42 @@ static class Program
                         Equals(price.SelectedValue, HirePrice.Discounted), "only the two supported price options, discounted by default");
                 }
                 if (kind == TaskKind.MineHelp) continue;
+                if (kind == TaskKind.MineExcavation)
+                {
+                    var duration = (ComboBox)panel.FindName("MineDuration");
+                    var restart = (CheckBox)panel.FindName("RestartActiveMine");
+                    Check(restart.IsChecked == false && Equals(duration.SelectedValue, 4), "mine defaults to retaining the active excavation");
+                    duration.SelectedValue = 12;
+                    foreach (var enable in new[] { false, true })
+                    {
+                        var interaction = panel.Dispatcher.InvokeAsync(() =>
+                        {
+                            var warning = Application.Current.Windows.OfType<WorkspaceDialog>().Single(w => w.IsVisible);
+                            try
+                            {
+                                Check(warning.Title == "启用取消并重开" && panel.TryRead(out var pending) && !pending.Options.RestartActiveMine,
+                                    "mine restart is not saved before enabling");
+                                if (enable)
+                                {
+                                    var body = (StackPanel)((Border)warning.FindName("Card")).Child;
+                                    var button = ((StackPanel)body.Children[1]).Children.OfType<Button>().Single(b => Equals(b.Content, "启用"));
+                                    button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, button));
+                                }
+                            }
+                            finally
+                            {
+                                if (warning.IsVisible) warning.Close();
+                            }
+                        }, DispatcherPriority.ApplicationIdle);
+                        restart.IsChecked = true;
+                        restart.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent, restart));
+                        interaction.Task.GetAwaiter().GetResult();
+                        Check(restart.IsChecked == enable, "mine restart requires confirmation when checked");
+                    }
+                    Check(panel.IsDirty && panel.TryRead(out var mine) && mine.Options is { MineHours: 12, RestartActiveMine: true } &&
+                        ((TextBlock)panel.FindName("Hint")).Text.Contains("放弃本轮进度和奖励"), "mine settings and destructive action reminder");
+                    continue;
+                }
                 if (kind == TaskKind.VisitRewards)
                 {
                     ((TextBox)panel.FindName("MaxWolves")).Text = "-1";
@@ -576,7 +614,7 @@ static class Program
     static void ClickItem(MenuItem item) => item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent,item));
     static void CheckWorkspaceDialog(MainWindow owner)
     {
-        foreach (var accept in new[] { false, true })
+        foreach (var (accept, keepDefault) in new[] { (false, false), (true, false), (false, true), (true, true) })
         {
             var interaction = owner.Dispatcher.InvokeAsync(() =>
             {
@@ -587,7 +625,10 @@ static class Program
                           Equals(dialog.FontFamily, owner.FontFamily), "dialog shares workspace background and font");
                     var body = (StackPanel)((Border)dialog.FindName("Card")).Child;
                     var actions = ((StackPanel)body.Children[1]).Children.OfType<Button>().ToArray();
-                    Check(actions[0].IsCancel && actions[1].IsDefault, "confirmation has cancel and default actions");
+                    Check(actions[0].IsCancel && actions[0].IsDefault == keepDefault && actions[1].IsDefault != keepDefault,
+                        "confirmation has the expected safe and default actions");
+                    if (keepDefault)
+                        Check(Equals(actions[0].Content, "返回") && Equals(actions[1].Content, "启用"), "mine action labels");
                     if (accept)
                         actions[1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent, actions[1]));
                 }
@@ -596,7 +637,8 @@ static class Program
                     if (dialog.IsVisible) dialog.Close();
                 }
             }, DispatcherPriority.ApplicationIdle);
-            var result = WorkspaceDialog.ShowMessage(owner, "确认联网执行", "确认继续？", confirm: true, warning: true);
+            var result = WorkspaceDialog.ShowMessage(owner, "确认联网执行", "确认继续？", confirm: true, warning: true,
+                acceptText: keepDefault ? "启用" : null, keepText: keepDefault ? "返回" : null);
             interaction.Task.GetAwaiter().GetResult();
             Check(result == accept, "only explicit confirmation accepts the dialog");
         }

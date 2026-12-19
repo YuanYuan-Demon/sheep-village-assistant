@@ -65,7 +65,8 @@ public sealed class RpcSession(GatewayConfig config, Func<byte[], string, int, C
 {
     static readonly HashSet<string> Reads = ["sys.get_config", "user.get", "user.get_friends", "user.get_slaves", "user.get_camp"];
     // Loading a friend's map may credit the daily visit bonus. Never replay an ambiguous visit.
-    static readonly HashSet<string> Writes = ["user.catch_slave", "user.visit_friend", "user.get_umap", "camp.help_create_mine", "umap.upgrade_building"];
+    static readonly HashSet<string> Writes = ["user.catch_slave", "user.visit_friend", "user.get_umap", "camp.help_create_mine",
+        "camp.create_mine", "camp.drop_mine", "umap.upgrade_building"];
     readonly SemaphoreSlim gate = new(1, 1);
     long seq;
     long? lastLookupStart;
@@ -73,6 +74,12 @@ public sealed class RpcSession(GatewayConfig config, Func<byte[], string, int, C
     {
         bool read = Reads.Contains(method) || (method == "user.get_umap" && args == null);
         if (!read && !Writes.Contains(method)) throw new InvalidOperationException("未知 RPC");
+        if (method == "camp.drop_mine" && args is { Count: > 0 })
+            throw new InvalidDataException("取消挖掘只适用于自己的矿山");
+        if (method == "camp.create_mine" && (args == null || args.Count != 2 || args.Get("rate") is not ("1" or "2" or "3") ||
+            args.Get("slave_ids") is not string[] miners || miners.Length is < 1 or > 3 ||
+            miners.Any(id => Data.Id(id).Length == 0) || miners.Distinct(StringComparer.Ordinal).Count() != miners.Length))
+            throw new InvalidDataException("挖掘时间或苦工名单无效");
         if (method == "umap.upgrade_building" && (args == null || args.Count != 3 || Data.Id(args.Get("place")).Length == 0 ||
             args.Get("rise_lev") is not int or < 1 or > 10000 || args.Get("slave_ids") is not string[] team || team.Length is < 1 or > 3 ||
             team.Any(string.IsNullOrWhiteSpace) || team.Distinct(StringComparer.Ordinal).Count() != team.Length))

@@ -100,6 +100,15 @@
                      ToolTip="每行一个游戏 UID，也可以用逗号分隔。"/>
           </StackPanel>
         </Grid>
+        <StackPanel x:Name="ExcavationSettings">
+          <TextBlock Text="挖掘时间" Style="{StaticResource LabelText}"/>
+          <ComboBox x:Name="MineDuration" Width="145" HorizontalAlignment="Left" MinHeight="0" Height="36" SelectedValuePath="Tag"
+                    VerticalContentAlignment="Center" Padding="10,0,28,0" AutomationProperties.Name="挖掘时间"/>
+          <CheckBox x:Name="RestartActiveMine" Style="{StaticResource Tick}" Margin="0,12,0,0" Click="MineRestartClick"
+                    AutomationProperties.Name="正在挖掘时取消并重开">
+            <TextBlock Text="正在挖掘时取消并重开" Margin="8,0,0,0"/>
+          </CheckBox>
+        </StackPanel>
       </StackPanel>
     </ScrollViewer>
   </DockPanel>

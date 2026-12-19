@@ -30,6 +30,8 @@ public partial class TaskEditor : UserControl
             Strategy.Items.Add(new ComboBoxItem { Tag = order, Content = TaskLabels.Name(order) + "优先" });
         foreach (var price in Enum.GetValues<HirePrice>())
             Price.Items.Add(new ComboBoxItem { Tag = price, Content = TaskLabels.Name(price) });
+        foreach (var hours in new[] { 4, 8, 12 })
+            MineDuration.Items.Add(new ComboBoxItem { Tag = hours, Content = $"{hours} 小时" });
         var o = task.Options;
         Strategy.SelectedValue = o.Order;
         Price.SelectedValue = o.Price;
@@ -41,6 +43,8 @@ public partial class TaskEditor : UserControl
         MaxWolves.Text = o.MaxWolves.ToString(CultureInfo.InvariantCulture);
         MineMode.SelectedIndex = o.MineWhitelistOnly ? 1 : 0;
         MineFriendUids.Text = o.MineFriendUids ?? "";
+        MineDuration.SelectedValue = o.MineHours;
+        RestartActiveMine.IsChecked = o.RestartActiveMine;
         ShowHint(task.Kind);
         AddHandler(TextBox.TextChangedEvent, new TextChangedEventHandler((_, _) => Changed()));
         Kind.SelectionChanged += (_, _) => Changed();
@@ -48,6 +52,22 @@ public partial class TaskEditor : UserControl
         Price.SelectionChanged += (_, _) => Changed();
         HireMode.SelectionChanged += (_, _) => { Changed(); ShowHint(TaskKind.Workers); };
         MineMode.SelectionChanged += (_, _) => { Changed(); UpdateMineHint(); };
+        MineDuration.SelectionChanged += (_, _) => Changed();
+    }
+
+    void MineRestartClick(object sender, RoutedEventArgs e)
+    {
+        if (RestartActiveMine.IsChecked == true)
+        {
+            // Keep any pending autosave on the previous setting while the dialog is open.
+            RestartActiveMine.IsChecked = false;
+            RestartActiveMine.IsChecked = WorkspaceDialog.ShowMessage(Window.GetWindow(this), "启用取消并重开",
+                "启用后，每次手动或定时执行此任务，遇到正在挖掘的矿山都会取消本轮，放弃进度和奖励。" +
+                "取消后将按设置的时长重新开工。若没有合适的苦工，矿山将保持空闲。",
+                confirm: true, warning: true, acceptText: "启用", keepText: "返回");
+        }
+        Changed();
+        ShowHint(TaskKind.MineExcavation);
     }
 
     void Changed()
@@ -63,7 +83,7 @@ public partial class TaskEditor : UserControl
         int gap = compact ? 3 : 11;
         TaskFields.Margin = new Thickness(0, 0, 0, gap);
         WorkerGap.Height = new GridLength(gap);
-        foreach (var field in new Control[] { Kind, TaskName, Strategy, Price, HireMode, MinPower, MaxHires, Budget, Reserve, MaxWolves, MineMode })
+        foreach (var field in new Control[] { Kind, TaskName, Strategy, Price, HireMode, MinPower, MaxHires, Budget, Reserve, MaxWolves, MineMode, MineDuration })
             field.Height = compact ? 28 : 36;
     }
 
@@ -76,6 +96,7 @@ public partial class TaskEditor : UserControl
         Wolves.Visibility = kind == TaskKind.Wolves ? Visibility.Visible : Visibility.Collapsed;
         Visits.Visibility = kind == TaskKind.VisitRewards ? Visibility.Visible : Visibility.Collapsed;
         MineSettings.Visibility = kind == TaskKind.MineHelp ? Visibility.Visible : Visibility.Collapsed;
+        ExcavationSettings.Visibility = kind == TaskKind.MineExcavation ? Visibility.Visible : Visibility.Collapsed;
         ShowHint(kind);
     }
 
@@ -89,6 +110,9 @@ public partial class TaskEditor : UserControl
                 : "设置自动保存。每次运行重新计算预算和新增名额。",
             TaskKind.Wolves => "只处理好友名单中的间谍狼",
             TaskKind.VisitRewards => "预览只估算奖励，不进入好友地图",
+            TaskKind.MineExcavation => RestartActiveMine.IsChecked == true
+                ? "手动和定时执行都会取消正在进行的挖掘，放弃本轮进度和奖励。"
+                : "矿山空闲时开始挖掘，正在挖掘时跳过。",
             _ => ""
         };
         if (kind == TaskKind.MineHelp) UpdateMineHint();
@@ -158,6 +182,18 @@ public partial class TaskEditor : UserControl
                     if (focusError) MineFriendUids.Focus();
                     return false;
                 }
+            }
+            else if (kind == TaskKind.MineExcavation)
+            {
+                if (MineDuration.SelectedValue is not int hours)
+                {
+                    Hint.Foreground = Brushes.IndianRed;
+                    Hint.Text = "请选择挖掘时间";
+                    if (focusError) MineDuration.Focus();
+                    return false;
+                }
+                options.MineHours = hours;
+                options.RestartActiveMine = RestartActiveMine.IsChecked == true;
             }
             var name = TaskName.Text.Trim();
             ShowHint(kind);

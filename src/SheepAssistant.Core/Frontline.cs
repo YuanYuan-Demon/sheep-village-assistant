@@ -111,6 +111,10 @@ public static class Frontline
             work as DateTimeOffset?, expires, valid) { MaxRise = cap };
     }
 
+    internal static WorkerState[] ReadWorkers(Dictionary<string, object?> roster, long minutes, DateTimeOffset now,
+        Dictionary<string, object?>? limits = null) =>
+        Entries(roster, "slaves").Select(x => Worker(x.Key, Row(x.Value), minutes, limits, now)).ToArray();
+
     static BuildCurve Curve(object? raw) => raw is Dictionary<string, object?> values
         ? new(Coefficient(values.Get("a")), Coefficient(values.Get("b")), Coefficient(values.Get("c"))) : default;
 
@@ -162,7 +166,7 @@ public static class Frontline
         var key = Id(map.Get("umid"));
         var linked = mid.Length > 0 && (key == owner + "_" + mid || key == "_" + mid) &&
             (!map.ContainsKey("mid") || Id(map.Get("mid")) == mid);
-        var workers = Entries(roster, "slaves").Select(x => Worker(x.Key, Row(x.Value), minutes, limits, reply.Now)).ToArray();
+        var workers = ReadWorkers(roster, minutes, reply.Now, limits);
         var towers = Entries(map, "buildings").Where(x => Equals(Row(x.Value).Get("btype"), "tower"))
             .Select(x => Tower(x.Key, Row(x.Value), types, reply.Now)).OrderByDescending(t => t.Busy(reply.Now))
             .ThenBy(t => t.Level).ThenBy(t => t.Place, StringComparer.Ordinal).ToArray();

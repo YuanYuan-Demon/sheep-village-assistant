@@ -4,7 +4,7 @@ using static SheepAssistant.Core.Data;
 namespace SheepAssistant.Core;
 
 // Value 0 is reserved for importing old profiles.
-public enum TaskKind { Workers = 1, Wolves = 2, VisitRewards = 3, MineHelp = 4 }
+public enum TaskKind { Workers = 1, Wolves = 2, VisitRewards = 3, MineHelp = 4, MineExcavation = 5 }
 public enum Strategy { HighLevel = 1, LowLevel = 2, DiscountOnly = 3 }
 public enum HireOrder { HighLevel, LowLevel, HighPower }
 public enum HirePrice { Discounted = 1, AllowFull = 2 }
@@ -37,6 +37,8 @@ public sealed record TaskOptions
     public int MaxWolves { get; set; } = 60;
     public bool MineWhitelistOnly { get; set; }
     public string MineFriendUids { get; set; } = "";
+    public int MineHours { get; set; } = 4;
+    public bool RestartActiveMine { get; set; }
 
     public string[] MineWhitelist()
     {
@@ -85,6 +87,7 @@ public sealed record TaskResult(int Hires, long Silver, int Wolves, int Skipped)
 {
     public int Visits { get; init; }
     public int MineHelps { get; init; }
+    public string MineSummary { get; init; } = "";
     public string RewardSummary { get; init; } = "";
     public bool Preview { get; init; }
 }
@@ -181,6 +184,8 @@ public static class FriendTasks
         spec.Options.Validate(); if (!Enum.IsDefined(spec.Kind) || string.IsNullOrWhiteSpace(expectedUid)) throw new InvalidDataException("任务或账号无效");
         if (spec.Kind == TaskKind.VisitRewards) return await VisitRewards.RunAsync(session,expectedUid,execute,log,stop);
         if (spec.Kind == TaskKind.MineHelp) return await MineHelp.RunAsync(session, expectedUid, spec.Options, execute, log, stop);
+        if (spec.Kind == TaskKind.MineExcavation)
+            return await TaskRegistry.Default.Resolve(spec.Kind).ExecuteAsync(session, expectedUid, spec, execute, log, stop);
         var opt = spec.Options; int hires = 0, wolves = 0, skipped = 0; long silver = 0;
         var rewards = new RewardLog();
         TaskResult Result() => new(hires, silver, wolves, skipped) { Preview = !execute, RewardSummary = rewards.Summary };

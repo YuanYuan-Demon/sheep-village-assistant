@@ -19,13 +19,13 @@ public sealed class TaskRegistry
     public ITaskHandler Resolve(TaskKind kind) => handlers.TryGetValue(kind, out var handler)
         ? handler : throw new InvalidDataException("未注册的任务类型：" + kind);
     public IReadOnlyList<ITaskHandler> All => handlers.Values.ToArray();
-    public static TaskRegistry Default { get; } = new(new ITaskHandler[]
-    {
+    public static TaskRegistry Default { get; } = new([
         new FriendTaskHandler(TaskKind.Workers),
         new FriendTaskHandler(TaskKind.Wolves),
         new FriendTaskHandler(TaskKind.VisitRewards),
-        new FriendTaskHandler(TaskKind.MineHelp)
-    });
+        new FriendTaskHandler(TaskKind.MineHelp),
+        new MineExcavation()
+    ]);
     sealed class FriendTaskHandler(TaskKind kind) : ITaskHandler
     {
         public TaskKind Kind => kind;

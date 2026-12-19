@@ -23,6 +23,7 @@ public static class TaskLabels
         TaskKind.Wolves => "敲间谍狼",
         TaskKind.VisitRewards => "访问好友奖励",
         TaskKind.MineHelp => "好友矿山加速",
+        TaskKind.MineExcavation => "挖掘矿山",
         _ => "未知任务"
     };
     public static string Name(HireOrder order) => order switch
