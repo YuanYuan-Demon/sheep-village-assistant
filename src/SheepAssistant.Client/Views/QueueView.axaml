@@ -1,0 +1,168 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:core="using:SheepAssistant.Core" xmlns:c="using:SheepAssistant.Client" x:Class="SheepAssistant.Client.QueueView" x:DataType="c:ShellViewModel">
+  <UserControl.Styles>
+    <Style Selector="Border.editor.wide"><Setter Property="Width" Value="354" /><Setter Property="Margin" Value="12,0,0,0" /></Style>
+    <Style Selector="Border.editor.wide"><Setter Property="Grid.Column" Value="1" /></Style>
+    <Style Selector="Border.queue.phone.editing"><Setter Property="IsVisible" Value="False" /></Style>
+    <Style Selector="Border.editor.phone:not(.editing)"><Setter Property="IsVisible" Value="False" /></Style>
+    <Style Selector="Border.editor.wide.overview"><Setter Property="IsVisible" Value="False" /></Style>
+    <Style Selector="WrapPanel.selection">
+      <Setter Property="Grid.Row" Value="1" /><Setter Property="Grid.ColumnSpan" Value="2" />
+    </Style>
+    <Style Selector="ScrollViewer.actions">
+      <Setter Property="Grid.Row" Value="1" /><Setter Property="Margin" Value="0,9,0,0" />
+    </Style>
+    <Style Selector="Grid.toolbar"><Setter Property="RowSpacing" Value="5" /><Setter Property="Margin" Value="0,0,0,9" /></Style>
+    <Style Selector="Grid.short Grid.toolbar"><Setter Property="RowSpacing" Value="0" /><Setter Property="Margin" Value="0,0,0,4" /></Style>
+    <Style Selector="Grid.short Border.card"><Setter Property="Padding" Value="8,5" /></Style>
+    <Style Selector="Grid.short TextBlock.extra"><Setter Property="IsVisible" Value="False" /></Style>
+    <Style Selector="Grid.short WrapPanel.selection">
+      <Setter Property="Grid.Row" Value="0" /><Setter Property="Grid.ColumnSpan" Value="1" />
+    </Style>
+    <Style Selector="Grid.rail ScrollViewer.actions">
+      <Setter Property="Grid.Row" Value="0" /><Setter Property="Grid.Column" Value="1" />
+      <Setter Property="Width" Value="196" /><Setter Property="Margin" Value="9,0,0,0" />
+    </Style>
+  </UserControl.Styles>
+  <ScrollViewer x:Name="PageScroll" VerticalScrollBarVisibility="Disabled">
+  <Grid x:Name="QueueLayout" RowDefinitions="*,Auto" ColumnDefinitions="*,Auto">
+    <Grid ColumnDefinitions="*,Auto" IsEnabled="{Binding CanEdit}">
+      <Border Classes="card queue" Classes.phone="{Binding Compact}" Classes.editing="{Binding Editing}">
+        <Grid RowDefinitions="Auto,*,Auto">
+          <Grid Classes="toolbar" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+            <TextBlock Text="任务队列" Classes="h2 extra" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Classes="primary" Content="＋ 添加任务" Command="{Binding AddTaskCommand}" />
+            <WrapPanel Classes="selection">
+              <Button Command="{Binding CheckTasksCommand}" CommandParameter="all" Content="全选" />
+              <Button Command="{Binding CheckTasksCommand}" CommandParameter="none" Content="清空" />
+              <CheckBox Content="参数总览" IsChecked="{Binding Overview}" />
+            </WrapPanel>
+          </Grid>
+          <ScrollViewer Grid.Row="1">
+            <StackPanel Spacing="5">
+            <ItemsControl IsVisible="{Binding Overview}" ItemsSource="{Binding Columns}">
+              <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate><DataTemplate x:DataType="c:ColumnOption"><CheckBox Content="{Binding Title}" IsChecked="{Binding Visible}" /></DataTemplate></ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <ItemsControl ItemsSource="{Binding Current.Tasks}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="c:TaskItem">
+                  <Border Classes="row" Classes.active="{Binding Active}" Margin="0,0,0,7">
+                    <Border.ContextMenu>
+                      <ContextMenu>
+                        <MenuItem Header="单次运行">
+                          <MenuItem Header="离线模拟" Command="{Binding RunCommand}" CommandParameter="one:demo" />
+                          <MenuItem Header="联网预览" Command="{Binding RunCommand}" CommandParameter="one:preview" />
+                          <MenuItem Header="联网执行…" Command="{Binding RunCommand}" CommandParameter="one:execute" />
+                        </MenuItem>
+                        <MenuItem Header="从此处运行">
+                          <MenuItem Header="离线模拟" Command="{Binding RunCommand}" CommandParameter="from:demo" />
+                          <MenuItem Header="联网预览" Command="{Binding RunCommand}" CommandParameter="from:preview" />
+                          <MenuItem Header="联网执行…" Command="{Binding RunCommand}" CommandParameter="from:execute" />
+                        </MenuItem>
+                        <Separator />
+                        <MenuItem Header="编辑 / 重命名" Command="{Binding SelectCommand}" />
+                        <MenuItem Header="上移" Command="{Binding ActionCommand}" CommandParameter="up" />
+                        <MenuItem Header="下移" Command="{Binding ActionCommand}" CommandParameter="down" />
+                        <MenuItem Header="复制" Command="{Binding ActionCommand}" CommandParameter="copy" />
+                        <MenuItem Header="删除…" Command="{Binding ActionCommand}" CommandParameter="delete" />
+                      </ContextMenu>
+                    </Border.ContextMenu>
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                      <CheckBox IsChecked="{Binding Enabled}" />
+                      <Button Grid.Column="1" Classes="flat" HorizontalAlignment="Stretch" Command="{Binding SelectCommand}">
+                        <StackPanel Spacing="3">
+                          <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                          <TextBlock Text="{Binding KindLabel}" IsVisible="{Binding ShowLabel}" Classes="note" />
+                          <TextBlock Text="正在运行" IsVisible="{Binding Running}" Foreground="{StaticResource Pine}" />
+                          <TextBlock Classes="note" IsVisible="{Binding ShowSummary}" Text="{Binding Summary}" />
+                        </StackPanel>
+                      </Button>
+                      <TextBlock Grid.Column="2" Classes="handle" Text="≡" FontSize="22" VerticalAlignment="Center" Cursor="SizeAll" Padding="6,8" />
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            </StackPanel>
+          </ScrollViewer>
+          <TextBlock Grid.Row="2" Classes="note extra" Margin="0,9,0,0" Text="点击任务编辑参数，拖动 ≡ 调整顺序。" />
+        </Grid>
+      </Border>
+      <Border Classes="card editor" Classes.phone="{Binding Compact}" Classes.wide="{Binding Wide}" Classes.editing="{Binding Editing}" Classes.overview="{Binding Overview}">
+        <Grid RowDefinitions="Auto,*" RowSpacing="8">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Classes="h2" Text="任务参数" VerticalAlignment="Center" />
+            <Button Grid.Column="1" IsVisible="{Binding Compact}" Content="返回队列" Command="{Binding BackCommand}" />
+          </Grid>
+          <TextBlock Grid.Row="1" Classes="note" Text="添加或选择一条任务" IsVisible="{Binding !HasDraft}" />
+          <ScrollViewer Grid.Row="1" IsVisible="{Binding HasDraft}">
+            <StackPanel Spacing="8">
+              <TextBox x:Name="TaskName" PlaceholderText="任务名 · 留空使用默认名" MaxLength="90" Text="{Binding Draft.Name}" />
+              <ComboBox ItemsSource="{x:Static c:TaskDraft.Kinds}" SelectedIndex="{Binding Draft.Index}" />
+              <StackPanel IsVisible="{Binding Draft.Workers}" Spacing="7">
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+                  <ComboBox ItemsSource="{x:Static c:TaskDraft.Orders}" SelectedIndex="{Binding Draft.Order}" />
+                  <ComboBox Grid.Column="1" ItemsSource="{x:Static c:TaskDraft.Prices}" SelectedIndex="{Binding Draft.Price}" />
+                </Grid>
+                <TextBlock Classes="note" Text="预算（空为不限） / 预留银币" />
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+                  <TextBox Text="{Binding Draft.Budget}" PlaceholderText="不限" /><TextBox Grid.Column="1" Text="{Binding Draft.Reserve}" />
+                </Grid>
+                <TextBlock Classes="note" Text="最低力量 / 抓取人数" />
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+                  <TextBox Text="{Binding Draft.Power}" /><TextBox Grid.Column="1" Text="{Binding Draft.MaxHires}" />
+                </Grid>
+                <CheckBox IsChecked="{Binding Draft.FillToTarget}" Content="补足到指定人数（含已有苦工）" />
+              </StackPanel>
+              <StackPanel IsVisible="{Binding Draft.Wolves}" Spacing="5">
+                <TextBlock Classes="note" Text="最大敲狼数量" /><TextBox Text="{Binding Draft.MaxWolves}" />
+              </StackPanel>
+              <TextBlock Classes="note" IsVisible="{Binding Draft.Visits}" Text="自动跳过自己、重复和已拜访的好友，按每日上限领取。预览只估算，不进入好友地图。" />
+              <StackPanel IsVisible="{Binding Draft.Help}" Spacing="6">
+                <CheckBox Content="只帮助白名单好友" IsChecked="{Binding Draft.WhitelistOnly}" />
+                <TextBox Text="{Binding Draft.Uids}" PlaceholderText="按优先级填 UID，逗号或换行分隔" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="82" />
+                <Button Content="联网读取好友" Command="{Binding RosterCommand}" />
+                <TextBox Text="{Binding Search}" PlaceholderText="筛选昵称或 UID" />
+                <ItemsControl ItemsSource="{Binding FilteredFriends}">
+                  <ItemsControl.ItemTemplate><DataTemplate x:DataType="core:FriendIdentity">
+                    <Button Classes="flat" Command="{Binding $parent[c:QueueView].((c:ShellViewModel)DataContext).PickFriendCommand}" CommandParameter="{Binding}">
+                      <TextBlock><Run Text="＋ " /><Run Text="{Binding Name}" /> <Run Text="{Binding Uid}" /></TextBlock>
+                    </Button>
+                  </DataTemplate></ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+              <StackPanel IsVisible="{Binding Draft.Mine}" Spacing="7">
+                <TextBlock Classes="note" Text="挖掘时长" />
+                <ComboBox ItemsSource="{x:Static c:TaskDraft.Durations}" SelectedIndex="{Binding Draft.Hours}" />
+                <Button Command="{Binding ToggleRestartCommand}" HorizontalAlignment="Stretch">
+                  <StackPanel><TextBlock IsVisible="{Binding !Draft.Restart}" Text="忙时跳过 · 点击启用取消重开" />
+                    <TextBlock IsVisible="{Binding Draft.Restart}" Foreground="#A53824" Text="取消重开已启用 · 点击关闭" /></StackPanel>
+                </Button>
+              </StackPanel>
+              <Separator Margin="0,6" />
+              <WrapPanel>
+                <Button Content="上移" Command="{Binding EditTaskCommand}" CommandParameter="up" />
+                <Button Content="下移" Command="{Binding EditTaskCommand}" CommandParameter="down" />
+                <Button Content="复制" Command="{Binding EditTaskCommand}" CommandParameter="copy" />
+                <Button Content="撤销" Command="{Binding EditTaskCommand}" CommandParameter="undo" />
+                <Button Content="删除" Classes="danger" Command="{Binding EditTaskCommand}" CommandParameter="delete" />
+              </WrapPanel>
+            </StackPanel>
+          </ScrollViewer>
+        </Grid>
+      </Border>
+    </Grid>
+    <ScrollViewer Classes="actions">
+    <StackPanel Spacing="6" IsEnabled="{Binding CanEdit}">
+      <ComboBox ItemsSource="{x:Static c:ShellViewModel.Scopes}" SelectedIndex="{Binding Scope}" />
+      <Grid x:Name="RunButtons" ColumnDefinitions="*,*,*" ColumnSpacing="6">
+        <Button Content="离线模拟" HorizontalAlignment="Stretch" Command="{Binding RunCommand}" CommandParameter="demo" />
+        <Button Grid.Column="1" Content="联网预览" HorizontalAlignment="Stretch" Command="{Binding RunCommand}" CommandParameter="preview" />
+        <Button x:Name="ExecuteButton" Grid.Column="2" Content="联网执行…" Classes="primary" HorizontalAlignment="Stretch" Command="{Binding RunCommand}" CommandParameter="execute" />
+      </Grid>
+    </StackPanel>
+    </ScrollViewer>
+  </Grid>
+  </ScrollViewer>
+</UserControl>

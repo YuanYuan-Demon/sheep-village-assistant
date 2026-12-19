@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../SheepAssistant.Core/SheepAssistant.Core.csproj" />
+    <Compile Include="../SheepAssistant.Desktop/ProfileStore.cs;../SheepAssistant.Desktop/QueueExecutionService.cs" Link="Services/%(Filename)%(Extension)" />
+    <AvaloniaResource Include="../SheepAssistant.Desktop/Assets/SheepAssistant.png" Link="Assets/SheepAssistant.png" />
+    <PackageReference Include="Avalonia" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.7" />
+    <InternalsVisibleTo Include="SheepAssistant.Client.Tests" />
+  </ItemGroup>
+</Project>

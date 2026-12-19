@@ -1,0 +1,29 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:c="using:SheepAssistant.Client" x:Class="SheepAssistant.Client.AccountList" x:DataType="c:ShellViewModel">
+  <Grid RowDefinitions="Auto,*" RowSpacing="10">
+    <Grid ColumnDefinitions="*,Auto">
+      <TextBlock Classes="h2" Text="账号列表" VerticalAlignment="Center" />
+      <Button Grid.Column="1" Content="＋ 新建" Command="{Binding AddAccountCommand}" IsEnabled="{Binding CanEdit}" />
+    </Grid>
+    <ScrollViewer Grid.Row="1">
+      <ItemsControl ItemsSource="{Binding Accounts}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="c:AccountItem">
+            <Border Classes="row" Classes.active="{Binding Active}" Margin="0,0,0,7">
+              <Grid ColumnDefinitions="Auto,*,Auto">
+                <CheckBox IsChecked="{Binding Enabled}" IsEnabled="{Binding $parent[c:AccountList].((c:ShellViewModel)DataContext).CanEdit}" />
+                <Button Classes="flat" Grid.Column="1" HorizontalAlignment="Stretch" Command="{Binding SelectCommand}">
+                  <StackPanel><TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Identity}" Classes="note" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Progress}" Classes="note" IsVisible="{Binding Progress, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                  </StackPanel>
+                </Button>
+                <TextBlock Grid.Column="2" Classes="handle" Text="≡" FontSize="20" VerticalAlignment="Center" Cursor="SizeAll" Padding="4,8" />
+              </Grid>
+            </Border>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </ScrollViewer>
+  </Grid>
+</UserControl>

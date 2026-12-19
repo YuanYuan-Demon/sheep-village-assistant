@@ -1,0 +1,28 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:c="using:SheepAssistant.Client" x:Class="SheepAssistant.Client.LogView" x:DataType="c:ShellViewModel">
+  <Border Classes="card">
+    <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="7">
+      <WrapPanel>
+        <CheckBox Content="全部账号" IsChecked="{Binding AllLogs}" />
+        <Button Content="复制选中" Click="CopySelected" />
+        <Button Content="复制全部" Click="CopyAll" />
+        <Button Content="历史目录" IsVisible="{Binding Windows}" Command="{Binding HistoryFolderCommand}" />
+      </WrapPanel>
+      <ListBox Grid.Row="1" Name="LogList" SelectionMode="Multiple,Toggle" ItemsSource="{Binding Lines}" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+        <ListBox.ItemTemplate><DataTemplate x:DataType="x:String"><TextBlock Text="{Binding}" TextWrapping="Wrap" /></DataTemplate></ListBox.ItemTemplate>
+      </ListBox>
+      <TextBlock Grid.Row="2" Classes="note" Text="日志含账号名和好友昵称，转发前请检查隐私。" />
+      <Expander Grid.Row="3" Header="运行历史" HorizontalAlignment="Stretch" MaxHeight="320" ExpandDirection="Up">
+        <Grid RowDefinitions="Auto,*" MaxHeight="245">
+          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+            <Button Content="读取历史" Command="{Binding ReadHistoryCommand}" />
+            <ComboBox Grid.Column="1" ItemsSource="{Binding History}" SelectionChanged="HistoryChanged" PlaceholderText="选择记录">
+              <ComboBox.ItemTemplate><DataTemplate x:DataType="c:HistoryFile"><TextBlock Text="{Binding Title}" /></DataTemplate></ComboBox.ItemTemplate>
+            </ComboBox>
+          </Grid>
+          <TextBox Grid.Row="1" IsReadOnly="True" Text="{Binding HistoryText, Mode=OneWay}" TextWrapping="Wrap" AcceptsReturn="True" MinHeight="80" MaxHeight="195" />
+        </Grid>
+      </Expander>
+    </Grid>
+  </Border>
+</UserControl>

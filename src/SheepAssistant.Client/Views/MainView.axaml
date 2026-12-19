@@ -1,0 +1,62 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:SheepAssistant.Client" x:Class="SheepAssistant.Client.MainView" x:DataType="c:ShellViewModel"
+             Classes.phone="{Binding Compact}" Background="#F1F6F3">
+  <Grid>
+    <Grid x:Name="Body" RowDefinitions="Auto,*,Auto" Margin="12" IsEnabled="{Binding !Prompting}">
+      <Grid ColumnDefinitions="Auto,*,Auto" Margin="2,0,2,8">
+        <Image Source="avares://SheepAssistant.Client/Assets/SheepAssistant.png" Width="40" Height="40" Margin="0,0,10,0" />
+        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+          <TextBlock Classes="h1" IsVisible="{Binding Wide}" Text="羊村助手" />
+          <Button Classes="flat" IsVisible="{Binding Compact}" Click="ShowAccounts" HorizontalAlignment="Stretch">
+            <TextBlock Text="{Binding Current.Title, StringFormat='{}{0}  ▾'}" FontSize="17" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+          </Button>
+          <TextBlock Classes="note" IsVisible="{Binding Wide}" Text="{Binding ScheduleStatus}" />
+        </StackPanel>
+        <StackPanel Grid.Column="2" VerticalAlignment="Center" MaxWidth="170">
+          <TextBlock Classes="note" Text="{Binding SaveState}" HorizontalAlignment="Right" />
+          <Button Classes="danger" Content="全部停止" Command="{Binding StopCommand}" IsVisible="{Binding Busy}" />
+        </StackPanel>
+      </Grid>
+      <Grid Grid.Row="1" ColumnDefinitions="Auto,*">
+        <Border IsVisible="{Binding Wide}" Classes="card" Width="238" Margin="0,0,12,0">
+          <Grid RowDefinitions="*,Auto">
+            <c:AccountList />
+            <StackPanel Grid.Row="1" Spacing="5" Margin="0,10,0,0">
+              <TextBlock Classes="note" Text="当前账号" />
+              <TextBlock Classes="h2" Text="{Binding Current.Title}" />
+              <TextBlock Classes="note" Text="{Binding Identity}" />
+              <Button Content="账号设置 →" Click="ShowAccounts" Classes="flat" />
+            </StackPanel>
+          </Grid>
+        </Border>
+        <TabControl Grid.Column="1" SelectedIndex="{Binding Page, Mode=TwoWay}">
+          <TabItem Header="队列"><c:QueueView /></TabItem>
+          <TabItem Header="账号"><c:AccountView /></TabItem>
+          <TabItem Header="前线"><c:FrontView /></TabItem>
+          <TabItem Header="日志"><c:LogView /></TabItem>
+          <TabItem Header="设置"><c:SettingsView /></TabItem>
+        </TabControl>
+      </Grid>
+      <Grid Grid.Row="2" ColumnDefinitions="*,Auto" Margin="4,8,4,0">
+        <TextBlock Text="{Binding Status}" Classes="note" MaxLines="3" TextTrimming="CharacterEllipsis" />
+        <TextBlock Text="{Binding Current.Progress}" Grid.Column="1" Margin="6,0,0,0" MaxWidth="140" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Pine}" />
+      </Grid>
+    </Grid>
+    <Border Background="#880B2723" IsVisible="{Binding Prompting}" Padding="14">
+      <Border Classes="card" MaxWidth="480" VerticalAlignment="Center">
+        <Grid RowDefinitions="*,Auto" RowSpacing="12">
+          <ScrollViewer><StackPanel Spacing="10">
+            <TextBlock Classes="h2" Text="{Binding Question}" />
+            <Image Name="Captcha" IsVisible="{Binding HasImage}" Height="65" Stretch="Uniform" />
+            <TextBox Name="CodeField" IsVisible="{Binding HasImage}" Text="{Binding Code}" MaxLength="32" PlaceholderText="验证码" />
+          </StackPanel></ScrollViewer>
+          <WrapPanel Grid.Row="1" HorizontalAlignment="Right">
+            <Button Content="换一张" IsVisible="{Binding HasImage}" Command="{Binding ReplyCommand}" CommandParameter="refresh" />
+            <Button Content="取消" Command="{Binding ReplyCommand}" CommandParameter="cancel" />
+            <Button Content="确认" Classes="primary" Command="{Binding ReplyCommand}" CommandParameter="ok" />
+          </WrapPanel>
+        </Grid>
+      </Border>
+    </Border>
+  </Grid>
+</UserControl>

@@ -1,0 +1,384 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using SheepAssistant.Client;
+using SheepAssistant.Core;
+using SheepAssistant.Desktop;
+
+namespace SheepAssistant.Client.Tests;
+
+static class Program
+{
+    sealed class FakeLogin : LoginBackend
+    {
+        public readonly List<DemoSession> Sessions = [];
+        public string Uid = "101";
+        public bool Captcha;
+        public override Task<SignInResult> ResumeAsync(AccountProfile account, CookieContainer cookies, CancellationToken token)
+            => throw new ForumSessionExpired("fake");
+        public override async Task<SignInResult> PasswordAsync(AccountProfile account, string password, Challenge challenge,
+            Action<CookieContainer> pending, CancellationToken token)
+        {
+            if (Captcha) await challenge([1, 2, 3], token);
+            token.ThrowIfCancellationRequested();
+            var session = new DemoSession(Uid);
+            Sessions.Add(session);
+            return new(session, new());
+        }
+    }
+    static int passed;
+    static void Check(bool ok, string message)
+    {
+        if (!ok) throw new Exception(message);
+        passed++; Console.WriteLine("PASS " + message);
+    }
+    static async Task Answer(ShellViewModel vm, Task operation, bool ok)
+    {
+        for (int i = 0; !vm.Prompting && !operation.IsCompleted && i < 100; i++) await Task.Delay(10);
+        Check(vm.Prompting, "confirmation required");
+        vm.ReplyCommand.Execute(ok ? "ok" : "cancel");
+        await operation.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+    [STAThread]
+    static void Main(string[] args)
+    {
+        string root = Directory.CreateTempSubdirectory("sheep-client-test-").FullName;
+        try
+        {
+            if (args is ["--verify-zip", var zip])
+            {
+                VerifyPackageAsync(root, zip).GetAwaiter().GetResult();
+                return;
+            }
+            Checks(root).GetAwaiter().GetResult();
+            Layout(Path.Combine(root, "layout"));
+            Console.WriteLine($"PASS {passed} client checks (isolated, no real network)");
+        }
+        finally { Directory.Delete(root, true); }
+    }
+    static async Task VerifyPackageAsync(string root, string zip)
+    {
+        using var stream = File.OpenRead(zip);
+        var digest = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(stream));
+        try
+        {
+            await ReleaseUpdate.VerifyAndExtractAsync(zip, new string('0', 64), root, ReleaseUpdate.Current, default);
+            throw new Exception("invalid hash accepted");
+        }
+        catch (InvalidDataException) { Check(!Directory.EnumerateFileSystemEntries(root).Any(), "wrong digest blocked before extraction"); }
+        var path = await ReleaseUpdate.VerifyAndExtractAsync(zip, digest, root, ReleaseUpdate.Current, default);
+        Check(Path.GetFileName(path) == "SheepAssistant.exe" && File.Exists(Path.Combine(root, "SheepAssistant.Client.dll")) &&
+            File.Exists(Path.Combine(root, "WebView2Loader.dll")), "Windows ZIP hash, paths, version, new entrypoint and WebView2");
+        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path, "--offline-smoke") { UseShellExecute = false })!;
+        Check(process.WaitForExit(45000) && process.ExitCode == 0, "unpacked EXE offline smoke");
+    }
+    sealed class FakeChannel() : ReleaseChannel("SheepAssistant-Android.apk")
+    {
+        public override Task InstallAsync(Version version, CancellationToken token) => throw new NotSupportedException();
+    }
+    static async Task Checks(string root)
+    {
+        var channel = new FakeChannel();
+        static JsonElement Release(string name) => JsonSerializer.SerializeToElement(new { draft = false, prerelease = false, tag_name = "v1.0.1", assets = new[] { new { name } } });
+        Check(channel.Parse(Release("SheepAssistant-win-x64.zip"), new(1, 0, 0)) == null &&
+              channel.Parse(Release("SheepAssistant-Android.apk"), new(1, 0, 0)) == new Version(1, 0, 1), "update channel rejects WPF-only release");
+        var login = new FakeLogin();
+        var workspace = new Workspace(root, login);
+        var store = workspace.Store;
+        if (OperatingSystem.IsWindows())
+        {
+            var p = new AccountProfile { Username = "fixture", ExpectedUid = "99" };
+            store.Remember(p, "temporary-secret");
+            var jar = new CookieContainer(); jar.Add(BrowserCookies.Forum, new Cookie("session", "demo", "/"));
+            var until = DateTimeOffset.UtcNow.AddDays(1);
+            store.SaveSession(p, jar, until);
+            var reopened = new ProfileStore(root);
+            Check(reopened.Restore(p) == "temporary-secret" && reopened.Restore(p with { ExpectedUid = "wrong" }) == null, "DPAPI password bound to UID");
+            Check(reopened.RestoreSession(p, out var expiry)?.GetCookies(BrowserCookies.Forum).Count == 1 && expiry == until,
+                "v2 session restore does not extend expiry");
+            store.Forget(p.Id);
+        }
+        File.WriteAllText(Path.Combine(root, "profiles.json"), """[{"Name":"旧配置","Tasks":[{"Kind":0,"Options":{"Strategy":2,"Price":0,"Budget":250}}]}]""");
+        var old = store.Load().Single();
+        Check(old.Tasks.Count == 2 && old.Tasks[0].Options.Order == HireOrder.LowLevel && old.Tasks[1].Options.Price == HirePrice.Discounted,
+            "legacy split and price conversion");
+        Check(!ReferenceEquals(old.Tasks[0].Options, old.Tasks[1].Options), "split has independent options");
+        old.Tasks = TaskRegistry.Default.All.Select(h => new TaskSpec { Kind = h.Kind }).ToList();
+        old.Username = "fake"; old.RememberLogin = false; old.ExpectedUid = "101";
+        store.Save([old]);
+        store.SaveSchedule(new() { Enabled = true, At = new(8, 0), RestoreSavedAccounts = true });
+        using var vm = new ShellViewModel(workspace);
+        try { using var second = new Workspace(root, login); throw new Exception("instance lock missing"); }
+        catch (IOException) { Check(true, "same instance.lock excludes second app"); }
+        await vm.TickAsync(new DateTime(2026, 7, 12, 8, 1, 0));
+        Check(!vm.Daily && login.Sessions.Count == 0 && !Directory.Exists(store.HistoryFolder), "WPF grant alone cannot trigger writes");
+        var task = vm.Current.Tasks[0];
+        vm.Draft!.Budget = "15"; Check(vm.Flush(), "commit valid task");
+        vm.Draft.Budget = "-1"; Check(!vm.Flush() && store.Load()[0].Tasks[0].Options.Budget == 15, "invalid edit does not overwrite");
+        vm.EditTaskCommand.Execute("undo");
+        Check(vm.Draft!.Budget == "15", "discard incomplete draft");
+        vm.Draft.Budget = ""; vm.EditTaskCommand.Execute("copy");
+        vm.Draft!.Budget = "50"; vm.Flush();
+        Check(vm.Current.Tasks.Count == 6 && task.Spec.Options.Budget == null && vm.SelectedTask!.Spec.Id != task.Spec.Id, "independent adjacent copy");
+        vm.Current.Tasks[1].Enabled = false; vm.Flush();
+        var partial = ShellViewModel.PartialPlan(vm.Current.Profile, vm.Current.Tasks[1].Spec.Id, true);
+        Check(partial.Tasks.Count == 5 && partial.Tasks.All(t => t.Enabled) && !vm.Current.Profile.Tasks[1].Enabled, "partial run includes unchecked starting task without mutating profile");
+        vm.SelectTask(vm.Current.Tasks.Last());
+        await Answer(vm, vm.ToggleRestartCommand.ExecuteAsync(null), false);
+        Check(!vm.Draft!.Restart, "restart mine opt-in declined");
+        await vm.RunCommand.ExecuteAsync("demo");
+        Check(vm.Status == "离线模拟 · 成功" && login.Sessions.Count == 0 && vm.Lines.Any(s => s.Contains("挖掘矿山")), "demo runs all five kinds without login");
+        Check(JsonSerializer.Deserialize<RunHistory>(File.ReadAllBytes(Directory.GetFiles(store.HistoryFolder).Single()))!.Outcome == "成功", "v2 history");
+        await Answer(vm, vm.RunCommand.ExecuteAsync("execute"), false);
+        Check(login.Sessions.Count == 0, "write declined before authentication");
+        vm.Password = "never-serialize-me";
+        await vm.RunCommand.ExecuteAsync("preview");
+        Check(vm.Status == "联网预览 · 成功" && login.Sessions.Single().Calls.All(x => x is "user.get" or "user.get_camp" or "sys.get_config" or "user.get_slaves" or "user.get_friends"), "fake preview issues only read RPCs");
+        await vm.QueryCommand.ExecuteAsync(null);
+        Check(vm.Board?.Towers.Single().Tower.Place == "1_2", "frontline loads through verified fake session");
+        vm.Board!.Towers[0].Selected = true; vm.Board.Target = "4";
+        await Answer(vm, vm.AssignCommand.ExecuteAsync("auto"), false);
+        Check(!login.Sessions.Single().Calls.Contains("umap.upgrade_building"), "declined dispatch never submitted");
+        vm.User = "another"; vm.Password = "fake2"; vm.Flush();
+        Check(store.Load().Single().Username == "fake", "unverified login cannot overwrite UID binding");
+        login.Uid = "202"; await vm.LoginCommand.ExecuteAsync("password");
+        Check(vm.Accounts.Count == 2 && vm.Current.Profile.ExpectedUid == "202" && vm.Accounts[0].Tasks.Count == 6, "manual UID switch isolates tasks");
+        vm.User = "fake"; vm.Password = "fake3"; login.Uid = "101";
+        await vm.LoginCommand.ExecuteAsync("password");
+        Check(vm.Current.Tasks.Count == 6 && vm.Accounts.Count == 2, "existing UID selected");
+        await vm.AccountActionCommand.ExecuteAsync("logout");
+        vm.Password = "fake"; login.Uid = "wrong";
+        await vm.RunCommand.ExecuteAsync("preview");
+        Check(vm.Status.Contains("失败") && login.Sessions.Last().Calls.SequenceEqual(["user.get"]), "mismatched account cannot run tasks");
+        login.Captcha = true;
+        var verify = vm.LoginCommand.ExecuteAsync("password");
+        Check(vm.HasImage, "captcha surfaced"); vm.StopCommand.Execute(null); await verify.WaitAsync(TimeSpan.FromSeconds(3));
+        Check(!vm.Busy && !vm.Prompting, "cancel releases challenge and execution gate");
+        vm.Daily = true; vm.RestoreSaved = false; vm.At = "08:00";
+        await Answer(vm, vm.SaveScheduleCommand.ExecuteAsync(null), true);
+        int before = Directory.GetFiles(store.HistoryFolder).Length;
+        var tick = new DateTime(2026, 7, 13, 8, 2, 0);
+        vm.Foreground = false; await vm.TickAsync(tick);
+        Check(Directory.GetFiles(store.HistoryFolder).Length == before, "background tick ignored");
+        vm.Foreground = true; await vm.TickAsync(tick); await vm.TickAsync(tick);
+        Check(Directory.GetFiles(store.HistoryFolder).Length == before + 1 && !store.Claim(DateOnly.FromDateTime(tick)), "durable daily claim even on failure");
+        var bytes = new MemoryStream();
+        Check(vm.IsLocalData(Path.Combine(root, "profiles.json")) && !vm.IsLocalData(Path.Combine(root + "-export", "profiles.json")), "export cannot replace live profile");
+        await Answer(vm, vm.ExportAsync(() =>
+        {
+            vm.Suspend(false); // Android's external file picker takes focus.
+            vm.Foreground = true;
+            return Task.FromResult<Stream?>(bytes);
+        }), true);
+        var exported = bytes.ToArray();
+        Check(exported.Length > 0, "system file picker does not cancel export");
+        Check(!Encoding.UTF8.GetString(exported).Contains("never-serialize-me") && !Directory.GetFiles(root, "*.json", SearchOption.AllDirectories).Any(f => File.ReadAllText(f).Contains("never-serialize-me")), "no password in profiles, export or history");
+        using var other = new ShellViewModel(new Workspace(Path.Combine(root, "import"), login));
+        await Answer(other, other.ImportAsync(() => Task.FromResult<Stream?>(new MemoryStream(exported))), true);
+        Check(other.Accounts.Count == 3 && other.Accounts.Skip(1).All(a => !a.Enabled && !a.Profile.RememberLogin) && other.Accounts[1].Profile.Id != old.Id, "import strips grants and regenerates identity");
+        await other.ImportAsync(() => Task.FromResult<Stream?>(new MemoryStream(exported)));
+        Check(other.Accounts.Count == 3, "duplicate import leaves storage alone");
+        var bad = new Workspace(Path.Combine(root, "malformed"), login);
+        string path = Path.Combine(bad.Root, "profiles.json"); File.WriteAllText(path, "[broken");
+        using (var broken = new ShellViewModel(bad)) Check(!broken.CanEdit && !broken.Flush(), "malformed profile fail-closed");
+        Check(File.ReadAllText(path) == "[broken", "broken file unchanged");
+    }
+    static void CheckQueueButtons(MainView root, int width)
+    {
+        var buttons = root.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToArray();
+        var overview = buttons.OfType<CheckBox>().Single(b => b.Content as string == "参数总览");
+        var selectAll = buttons.Single(b => b.Content as string == "全选");
+        var glyph = overview.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "NormalRectangle");
+        var boxCenter = glyph.TranslatePoint(new Point(0, glyph.Bounds.Height / 2), selectAll);
+        Check(boxCenter is { } box && Math.Abs(box.Y - selectAll.Bounds.Height / 2) <= 1 &&
+            Math.Abs(overview.Bounds.Center.Y - selectAll.Bounds.Center.Y) <= 1, $"{width}px checkbox aligned with queue buttons");
+        foreach (var title in new[] { "全选", "清空", "＋ 添加任务", "离线模拟", "联网预览", "联网执行…" })
+        {
+            var button = buttons.Single(b => b.Content as string == title);
+            var label = button.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == title);
+            // A stretched TextBlock can be centered while its line is drawn at the top.
+            var line = label.TextLayout;
+            var center = label.TranslatePoint(new Point(label.Padding.Left + line.Width / 2, label.Padding.Top + line.Height / 2), button);
+            Check(center is { } p && Math.Abs(p.Y - button.Bounds.Height / 2) <= 1 &&
+                Math.Abs(p.X - button.Bounds.Width / 2) <= 1 && button.Bounds.Height >= (width < 980 ? 44 : 38),
+                $"{width}px {title}: centered label and full button height (center={center}, size={button.Bounds.Size})");
+        }
+    }
+    static void CheckShortQueue(Window window, MainView root, ShellViewModel vm)
+    {
+        void Layout()
+        {
+            Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
+            // Hit testing uses the committed visual tree, not just the measured bounds.
+            using var frame = window.CaptureRenderedFrame();
+        }
+        var queue = root.GetVisualDescendants().OfType<QueueView>().Single(q => q.IsEffectivelyVisible);
+        Button ButtonFor(string title) => queue.GetVisualDescendants().OfType<Button>()
+            .Single(b => b.IsEffectivelyVisible && b.Content as string == title);
+        Button Row(TaskItem item) => queue.GetVisualDescendants().OfType<Button>()
+            .Single(b => b.IsEffectivelyVisible && b.DataContext == item && b.Classes.Contains("flat"));
+        bool Reachable(Control control)
+        {
+            if (control.Bounds.Width <= 0 || control.Bounds.Height <= 0) return false;
+            // A child can have positive bounds even if clipped by its scroll port or covered by the footer.
+            foreach (double y in new[] { 3, control.Bounds.Height / 2, control.Bounds.Height - 3 })
+            {
+                var point = control.TranslatePoint(new Point(control.Bounds.Width / 2, y), window);
+                var hit = point is { } p ? window.InputHitTest(p) as Visual : null;
+                if (hit == null || (hit != control && !hit.GetVisualAncestors().Contains(control)))
+                {
+                    Console.WriteLine($"Missed {control} at {point}, hit {hit}");
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        // 1280x720 at 320 dpi leaves 640x336 after the Android status bar.
+        foreach (var (width, height) in new[] { (640, 336), (568, 296), (740, 320), (360, 450), (360, 640) })
+        {
+            window.Width = width; window.Height = height; Layout();
+            var size = $"{width}x{height}";
+            var first = Row(vm.Current.Tasks[0]);
+            var scroll = first.GetVisualAncestors().OfType<ScrollViewer>().First();
+            scroll.ScrollToHome(); Layout();
+            Check(scroll.Viewport.Height >= first.Bounds.Height && Reachable(first),
+                $"{size} first task is tappable (viewport {scroll.Viewport.Height}, task {first.Bounds.Height})");
+            foreach (var title in new[] { "全选", "清空", "参数总览", "＋ 添加任务", "离线模拟", "联网预览", "联网执行…" })
+                Check(Reachable(ButtonFor(title)), $"{size} {title} not clipped or covered");
+            Check(Reachable(queue.GetVisualDescendants().OfType<ComboBox>().Single(c => c.IsEffectivelyVisible)),
+                $"{size} run scope accessible");
+            vm.Overview = true; Layout();
+            scroll.ScrollToEnd(); Layout();
+            Check(Reachable(Row(vm.Current.Tasks.Last())), $"{size} overview scrolls to last task");
+            vm.Overview = false; Layout(); scroll.ScrollToHome(); Layout();
+            vm.SelectTask(vm.Current.Tasks[0]); Layout();
+            var name = queue.GetVisualDescendants().OfType<TextBox>().Single(t => t.Name == "TaskName");
+            Check(Reachable(name) && Reachable(ButtonFor("返回队列")), $"{size} editor and back accessible");
+            vm.BackCommand.Execute(null); Layout();
+            Check(!vm.Editing && Reachable(first), $"{size} return to task list");
+        }
+        // Split view can be too narrow for a rail and too short for a fixed footer.
+        window.Width = 480; window.Height = 320; Layout();
+        var page = Row(vm.Current.Tasks[0]).GetVisualAncestors().OfType<ScrollViewer>().Last();
+        Check(page.Extent.Height > page.Viewport.Height && Reachable(Row(vm.Current.Tasks[0])),
+            "480x320 split view keeps a usable task row");
+        page.ScrollToEnd(); Layout();
+        Check(Reachable(ButtonFor("离线模拟")) && Reachable(ButtonFor("联网执行…")),
+            "480x320 split view scrolls to actions");
+        window.Width = 360; window.Height = 640; Layout();
+        Check(page.Offset.Y == 0 && Reachable(ButtonFor("全选")) && Reachable(ButtonFor("离线模拟")),
+            "portrait restores the fixed toolbar and footer after scrolling");
+        window.Width = 980; window.Height = 510; Layout();
+        Check(vm.Wide && Reachable(Row(vm.Current.Tasks[0])) &&
+            Reachable(queue.GetVisualDescendants().OfType<TextBox>().Single(t => t.Name == "TaskName")),
+            "short desktop keeps queue and editor side by side");
+    }
+    static void CheckTouchDrag(Window window, MainView root, ShellViewModel vm)
+    {
+        void Render()
+        {
+            Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
+            using var frame = window.CaptureRenderedFrame();
+        }
+        Point Handle(object item)
+        {
+            var handle = root.GetVisualDescendants().OfType<TextBlock>().Single(t =>
+                t.IsEffectivelyVisible && t.Classes.Contains("handle") && t.DataContext == item);
+            return handle.TranslatePoint(new Point(handle.Bounds.Width / 2, handle.Bounds.Height / 2), window)!.Value;
+        }
+        void Drag<T>(IList<T> rows, bool cancel) where T : class
+        {
+            var first = rows[0]; var second = rows[1];
+            var start = Handle(first); var end = Handle(second);
+            using var finger = window.TouchBegin(start);
+            window.TouchMove(finger, end); Render();
+            Check(Math.Abs(Handle(first).Y - end.Y) < 2 && rows[0] == first,
+                $"{typeof(T).Name} follows touch before committing");
+            Thread.Sleep(170); Render();
+            Check(Handle(second).Y < end.Y - 10, "neighbor slides into the gap");
+            var release = new Point(end.X, end.Y - 12);
+            window.TouchMove(finger, release); Render();
+            var before = Handle(first).Y;
+            window.TouchEnd(finger, cancel ? new Point(1, 1) : release);
+            var after = Handle(first).Y;
+            // Headless may render the first easing frame inside TouchEnd.
+            Check(Math.Abs(before - release.Y) < 2 && (cancel
+                ? after > start.Y && after <= before + 1
+                : after >= before - 1 && after < end.Y), "release eases from the last touch position");
+            Render();
+            Thread.Sleep(170); Render();
+            Check(rows[0] == (cancel ? first : second) && rows[1] == (cancel ? second : first) &&
+                Math.Abs(Handle(rows[0]).Y - start.Y) < 2, cancel ? "outside drop restores rows" : "drop commits once and settles");
+        }
+        window.Width = 360; window.Height = 730; Render();
+        Drag(vm.Current.Tasks, true);
+        Drag(vm.Current.Tasks, false);
+        var tasks = vm.Current.Tasks;
+        var saved = tasks.ToArray();
+        var last = Handle(tasks[2]); var first = Handle(tasks[0]);
+        using (var finger = window.TouchBegin(last))
+        {
+            window.TouchMove(finger, first); Render();
+            Check(Math.Abs(Handle(tasks[2]).Y - first.Y) < 2, "upward drag across multiple rows");
+            window.Width = 390; Render();
+            window.TouchEnd(finger, first); Render();
+            Check(tasks.SequenceEqual(saved) && Math.Abs(Handle(tasks[2]).Y - last.Y) < 2,
+                "resize during drag cancels and clears transforms");
+        }
+        using (var finger = window.TouchBegin(new Point(155, last.Y)))
+        {
+            window.TouchMove(finger, new Point(155, first.Y)); Render();
+            window.TouchEnd(finger, new Point(155, first.Y)); Render();
+            Check(tasks.SequenceEqual(saved) && !vm.Editing, "swiping outside handles does not reorder or edit");
+        }
+        vm.AddAccountCommand.Execute(null); Render();
+        var current = vm.Current;
+        Drag(vm.Accounts, false);
+        Check(vm.Current == current && vm.Flush(), "account drag preserves selected account");
+    }
+    static void Layout(string folder)
+    {
+        App.OpenWorkspace = () => new Workspace(folder, new FakeLogin());
+        AppBuilder.Configure<App>().UseSkia().UseHarfBuzz().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
+        using var vm = ((App)Application.Current!).Shell!;
+        var root = new MainView { DataContext = vm };
+        var window = new Window { Content = root, Width = 1180, Height = 770 };
+        window.Show(); Dispatcher.UIThread.RunJobs();
+        Check(vm.Wide && root.GetVisualDescendants().OfType<QueueView>().Any(v => v.IsEffectivelyVisible), "desktop queue rendered");
+        foreach (var width in new[] { 1180, 392, 360 })
+        {
+            window.Width = width; window.Height = width == 392 ? 871 : 730;
+            for (int i = 0; i < 5; i++)
+            {
+                vm.Page = i; Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
+                if (Environment.GetEnvironmentVariable("SHEEP_RENDER_TESTS") is { Length: > 0 } output)
+                {
+                    Directory.CreateDirectory(output);
+                    using var frame = window.CaptureRenderedFrame();
+                    frame!.Save(Path.Combine(output, $"{width}-{i}.png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+                }
+                var page = root.GetVisualDescendants().OfType<TabControl>().Single();
+                Check(page.SelectedIndex == i && page.Bounds.Width <= width && page.Bounds.Width > 200, $"{width}px tab {i}");
+                if (i == 0) CheckQueueButtons(root, width);
+            }
+            if (width == 360)
+            {
+                Check(vm.Compact, "narrow layout active");
+                vm.Page = 0; vm.AddTaskCommand.Execute(null); Dispatcher.UIThread.RunJobs();
+                Check(root.GetVisualDescendants().OfType<TextBox>().Any(v => v.Name == "TaskName" && v.IsEffectivelyVisible && v.Bounds.Width > 160), "mobile task editor opens");
+                vm.BackCommand.Execute(null); Check(!vm.Editing, "back to queue");
+            }
+        }
+        CheckShortQueue(window, root, vm);
+        Check(vm.Flush() && vm.Current.Tasks.Count == 3 && vm.Current.Tasks.All(t => t.Spec.Options.MaxHires == 3), "switching widths and tabs retains drafts");
+        CheckTouchDrag(window, root, vm);
+        window.Close();
+    }
+}

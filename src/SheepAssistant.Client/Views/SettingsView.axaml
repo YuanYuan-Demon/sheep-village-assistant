@@ -1,0 +1,25 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:c="using:SheepAssistant.Client" x:Class="SheepAssistant.Client.SettingsView" x:DataType="c:ShellViewModel">
+  <ScrollViewer><StackPanel Spacing="10" IsEnabled="{Binding CanEdit}" MaxWidth="720">
+    <Border Classes="card"><StackPanel Spacing="8">
+      <TextBlock Classes="h2" Text="每日定时" />
+      <TextBlock Classes="note" Text="{Binding ScheduleStatus}" />
+      <CheckBox Content="启用每日联网执行" IsChecked="{Binding Daily}" />
+      <TextBox PlaceholderText="本机时间 HH:mm" Text="{Binding At}" MaxLength="5" />
+      <CheckBox IsChecked="{Binding RestoreSaved}"><TextBlock Text="允许恢复保存的账号（遇验证码跳过）" TextWrapping="Wrap" /></CheckBox>
+      <TextBlock Classes="note" Text="仅运行已保存并勾选的任务，需保持助手运行，手机需在前台。同一天在本机只尝试一次，超过 5 分钟不补跑。请勿在多端同时授权同一角色。" />
+      <Button Content="保存定时设置" Command="{Binding SaveScheduleCommand}" Classes="primary" />
+    </StackPanel></Border>
+    <Border Classes="card"><StackPanel Spacing="8">
+      <TextBlock Classes="h2" Text="配置迁移" />
+      <TextBlock Classes="note" Text="只传输 profiles.json（含登录名与 UID，请妥善保存）。不会传输密码、Cookie 或定时授权。导入采用追加方式，新账号默认不勾选。" />
+      <WrapPanel><Button Content="导入配置…" Click="Import" /><Button Content="导出配置…" Click="Export" /></WrapPanel>
+    </StackPanel></Border>
+    <Border Classes="card" IsVisible="{Binding CanUpdate}"><StackPanel Spacing="7">
+      <TextBlock Classes="h2" Text="软件更新" />
+      <CheckBox Content="启动时检查正式版本" IsChecked="{Binding AutoCheck}" />
+      <WrapPanel><Button Content="保存更新偏好" Command="{Binding SaveUpdatePreferenceCommand}" /><Button Content="检查更新" Command="{Binding UpdateCommand}" /></WrapPanel>
+    </StackPanel></Border>
+    <TextBlock Classes="note" Text="羊村助手 · Avalonia / .NET 10" />
+  </StackPanel></ScrollViewer>
+</UserControl>

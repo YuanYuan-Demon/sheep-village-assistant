@@ -1,0 +1,32 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:c="using:SheepAssistant.Client" x:Class="SheepAssistant.Client.AccountView" x:DataType="c:ShellViewModel">
+  <ScrollViewer><StackPanel Spacing="10" MaxWidth="720" HorizontalAlignment="Stretch">
+    <Border Classes="card" IsVisible="{Binding Compact}" MaxHeight="290"><c:AccountList /></Border>
+    <Border Classes="card" IsEnabled="{Binding CanEdit}">
+      <StackPanel Spacing="9">
+        <TextBlock Text="{Binding Identity}" Classes="h2" />
+        <TextBlock Classes="note" Text="配置名" />
+        <TextBox Text="{Binding ProfileName}" MaxLength="80" />
+        <CheckBox IsChecked="{Binding Email}" Content="使用邮箱登录" />
+        <TextBox Text="{Binding User}" PlaceholderText="论坛用户名或邮箱" MaxLength="256" />
+        <TextBox Text="{Binding Password}" PasswordChar="●" PlaceholderText="密码 · 留空使用已保存的凭据" MaxLength="512" />
+        <CheckBox IsChecked="{Binding Remember}" Content="在本机加密保存密码和会话" />
+        <WrapPanel>
+          <Button Content="登录并核对角色" Classes="primary" Command="{Binding LoginCommand}" CommandParameter="password" />
+          <Button Content="浏览器登录" Command="{Binding LoginCommand}" CommandParameter="browser" />
+          <Button Content="退出登录" Command="{Binding AccountActionCommand}" CommandParameter="logout" />
+        </WrapPanel>
+        <TextBlock Classes="note" Text="登录不执行队列。更换账号后将按游戏 UID 切换或新建配置。需要安全提问时请使用浏览器。" />
+        <Separator />
+        <WrapPanel>
+          <Button Content="上移" Command="{Binding MoveAccountCommand}" CommandParameter="up" />
+          <Button Content="下移" Command="{Binding MoveAccountCommand}" CommandParameter="down" />
+          <Button Content="导入旧版凭据" IsVisible="{Binding Windows}" Command="{Binding AccountActionCommand}" CommandParameter="import" />
+          <Button Content="清除密码" Command="{Binding AccountActionCommand}" CommandParameter="forget" />
+          <Button Content="清除浏览器登录" Command="{Binding AccountActionCommand}" CommandParameter="clear" />
+          <Button Content="删除账号" Classes="danger" Command="{Binding AccountActionCommand}" CommandParameter="delete" />
+        </WrapPanel>
+      </StackPanel>
+    </Border>
+  </StackPanel></ScrollViewer>
+</UserControl>

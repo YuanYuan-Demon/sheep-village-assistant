@@ -1,0 +1,61 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:c="using:SheepAssistant.Client" x:Class="SheepAssistant.Client.FrontView" x:DataType="c:ShellViewModel">
+  <ScrollViewer><StackPanel Spacing="10" IsEnabled="{Binding CanEdit}">
+    <Border Classes="card">
+      <StackPanel Spacing="8">
+        <TextBlock Text="前线与派工" Classes="h2" />
+        <TextBlock Text="{Binding Identity}" Classes="note" />
+        <TextBlock Text="{Binding DispatchStatus}" Classes="note" />
+        <WrapPanel>
+          <Button Content="联网查询前线" Classes="primary" Command="{Binding QueryCommand}" />
+          <Button Content="停止派工" Classes="danger" Command="{Binding StopDispatchCommand}" />
+        </WrapPanel>
+        <TextBlock Classes="note" Text="只查询当前角色，不执行队列。重新查询将清空选择。" />
+      </StackPanel>
+    </Border>
+    <StackPanel IsVisible="{Binding Board, Converter={x:Static ObjectConverters.IsNotNull}}" Spacing="10">
+      <Border Classes="card"><StackPanel Spacing="9">
+        <TextBlock Classes="h2" Text="{Binding Board.Summary}" />
+        <TextBlock Classes="note" Text="{Binding Board.Roster}" />
+        <CheckBox Content="切换详细列表（含无法定位的塔）" IsChecked="{Binding Board.Details}" />
+        <TextBlock Text="绿 · 建成　橙 · 施工　蓝 · 满级　灰 · 未知" Classes="note" />
+        <ScrollViewer HorizontalScrollBarVisibility="Auto" MaxHeight="440" IsVisible="{Binding !Board.Details}">
+          <Grid Name="Map" HorizontalAlignment="Left" VerticalAlignment="Top" />
+        </ScrollViewer>
+        <ItemsControl IsVisible="{Binding Board.Details}" ItemsSource="{Binding Board.Towers}">
+          <ItemsControl.ItemTemplate><DataTemplate x:DataType="c:TowerChoice">
+            <CheckBox IsChecked="{Binding Selected}" IsEnabled="{Binding Tower.CanSelect}"><TextBlock Text="{Binding Summary}" TextWrapping="Wrap" /></CheckBox>
+          </DataTemplate></ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel></Border>
+      <Border Classes="card"><StackPanel Spacing="9">
+        <TextBlock Text="保留银币（适用于两种模式）" Classes="note" />
+        <TextBox Text="{Binding Board.Keep}" />
+        <TextBlock Text="单次指派" Classes="h2" />
+        <TextBlock Text="逐塔设置本次升几级，选择 1–3 名空闲苦工，不能重复派遣。" Classes="note" />
+        <ItemsControl ItemsSource="{Binding Board.Towers}">
+          <ItemsControl.ItemTemplate><DataTemplate x:DataType="c:TowerChoice">
+            <StackPanel Spacing="5" IsVisible="{Binding Selected}" Margin="0,5">
+              <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" />
+              <TextBox Text="{Binding Rise}" PlaceholderText="本次升级级数" />
+              <ItemsControl ItemsSource="{Binding Team}">
+                <ItemsControl.ItemTemplate><DataTemplate x:DataType="c:WorkerChoice">
+                  <CheckBox IsChecked="{Binding Assigned}"><TextBlock Text="{Binding Title}" TextWrapping="Wrap" /></CheckBox>
+                </DataTemplate></ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </DataTemplate></ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <Button Classes="primary" Content="核对报价并指派…" Command="{Binding AssignCommand}" CommandParameter="once" />
+        <Separator />
+        <TextBlock Text="自动派工" Classes="h2" />
+        <TextBlock Text="按目标逐级升级，自动选人。需保持运行，退出后授权失效。" Classes="note" />
+        <TextBox Text="{Binding Board.Target}" PlaceholderText="目标等级" />
+        <TextBox Text="{Binding Board.Budget}" PlaceholderText="累计预算 · 留空不限" />
+        <TextBlock Text="每塔最多人数（1–3 人）" Classes="note" />
+        <TextBox Text="{Binding Board.Size}" />
+        <Button Content="开启自动派工…" Command="{Binding AssignCommand}" CommandParameter="auto" />
+      </StackPanel></Border>
+    </StackPanel>
+  </StackPanel></ScrollViewer>
+</UserControl>

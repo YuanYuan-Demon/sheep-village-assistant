@@ -5,11 +5,25 @@ using System.Text.Json;
 using SheepAssistant.Core;
 namespace SheepAssistant.Desktop;
 
+// The WPF fallback continues to use DPAPI. Mobile hosts supply an OS key store;
+// there is deliberately no plaintext fallback.
+public interface ISecretProtection
+{
+    byte[] Protect(Guid id, byte[] data);
+    byte[] Unprotect(Guid id, byte[] data);
+}
+
 public sealed class ProfileStore
 {
     readonly string folder;
+    readonly ISecretProtection? protection;
     readonly JsonSerializerOptions json = new() { WriteIndented = true };
-    public ProfileStore(string? root = null) => folder = root ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SheepAssistant", "v2");
+    public ProfileStore(string? root = null) : this(root, null) { }
+    public ProfileStore(string? root, ISecretProtection? protection)
+    {
+        folder = root ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SheepAssistant", "v2");
+        this.protection = protection;
+    }
     string AutoCheckFile => Path.Combine(folder,"auto-check.json");
     string OverviewFile => Path.Combine(folder,"overview.json");
     public string[]? LoadOverview() => File.Exists(OverviewFile) ? JsonSerializer.Deserialize<string[]>(File.ReadAllBytes(OverviewFile)) : null;
@@ -22,6 +36,7 @@ public sealed class ProfileStore
     public static string LegacyFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SheepAssistant","forum.bin");
     public static (string Username,string Password) ReadLegacy(string path)
     {
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         if (new FileInfo(path).Length > 65536) throw new InvalidDataException("旧版凭据文件过大");
         var plain = ProtectedData.Unprotect(File.ReadAllBytes(path),null,DataProtectionScope.CurrentUser);
         try
@@ -66,7 +81,11 @@ public sealed class ProfileStore
     public List<AccountProfile> Load()
     {
         if (!File.Exists(Config)) return [];
-        var p = JsonSerializer.Deserialize<List<AccountProfile>>(File.ReadAllBytes(Config)) ?? throw new InvalidDataException("配置无效");
+        return DecodeProfiles(File.ReadAllBytes(Config));
+    }
+    public static List<AccountProfile> DecodeProfiles(ReadOnlySpan<byte> bytes)
+    {
+        var p = JsonSerializer.Deserialize<List<AccountProfile>>(bytes) ?? throw new InvalidDataException("配置无效");
         if (p.Select(x => x.Id).Distinct().Count() != p.Count || p.Any(x => x.Id == Guid.Empty || x.Tasks == null || x.ExpectedUid == null || x.Username == null || x.Name == null ||
             x.AlternateLogin == null || !Enum.IsDefined(x.Method) ||
             x.Tasks.Any(t => t.Options == null || t.Id == Guid.Empty) || x.Tasks.Select(t => t.Id).Distinct().Count() != x.Tasks.Count))
@@ -91,13 +110,22 @@ public sealed class ProfileStore
     void WriteProtected<T>(string path, Guid id, T value)
     {
         var plain = JsonSerializer.SerializeToUtf8Bytes(value);
-        try { Write(path, ProtectedData.Protect(plain, id.ToByteArray(), DataProtectionScope.CurrentUser)); }
+        try
+        {
+            var cipher = protection != null ? protection.Protect(id, plain) : OperatingSystem.IsWindows()
+                ? ProtectedData.Protect(plain, id.ToByteArray(), DataProtectionScope.CurrentUser)
+                : throw new PlatformNotSupportedException();
+            Write(path, cipher);
+        }
         finally { CryptographicOperations.ZeroMemory(plain); }
     }
     T? ReadProtected<T>(string path, Guid id) where T : class
     {
         if (!File.Exists(path)) return null;
-        var plain = ProtectedData.Unprotect(File.ReadAllBytes(path), id.ToByteArray(), DataProtectionScope.CurrentUser);
+        var cipher = File.ReadAllBytes(path);
+        var plain = protection != null ? protection.Unprotect(id, cipher) : OperatingSystem.IsWindows()
+            ? ProtectedData.Unprotect(cipher, id.ToByteArray(), DataProtectionScope.CurrentUser)
+            : throw new PlatformNotSupportedException();
         try { return JsonSerializer.Deserialize<T>(plain); }
         finally { CryptographicOperations.ZeroMemory(plain); }
     }

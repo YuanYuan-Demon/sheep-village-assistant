@@ -1,0 +1,54 @@
+<Application xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="SheepAssistant.Client.App" RequestedThemeVariant="Light">
+  <Application.Resources>
+    <SolidColorBrush x:Key="Pine">#126757</SolidColorBrush>
+    <SolidColorBrush x:Key="Ink">#173B35</SolidColorBrush>
+    <SolidColorBrush x:Key="Quiet">#4F6965</SolidColorBrush>
+    <SolidColorBrush x:Key="Mint">#E2F4ED</SolidColorBrush>
+  </Application.Resources>
+  <Application.Styles>
+    <FluentTheme />
+    <Style Selector=":is(UserControl)"><Setter Property="Foreground" Value="{StaticResource Ink}" /></Style>
+    <Style Selector="Border.card">
+      <Setter Property="Background" Value="White" /><Setter Property="CornerRadius" Value="14" />
+      <Setter Property="Padding" Value="16" /><Setter Property="BorderBrush" Value="#DFEAE5" /><Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="Border.row">
+      <Setter Property="CornerRadius" Value="9" /><Setter Property="Padding" Value="6,3" />
+      <Setter Property="BorderBrush" Value="#E0EBE7" /><Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="Border.row.active"><Setter Property="Background" Value="{StaticResource Mint}" /><Setter Property="BorderBrush" Value="#5BA991" /></Style>
+    <Style Selector="ContentPresenter.lifted Border.row">
+      <Setter Property="Background" Value="#D4F4E7" /><Setter Property="BorderBrush" Value="{StaticResource Pine}" />
+      <Setter Property="BoxShadow" Value="0 3 9 0 #40173B35" />
+    </Style>
+    <Style Selector=":is(UserControl).phone TextBlock.handle">
+      <Setter Property="MinWidth" Value="44" /><Setter Property="MinHeight" Value="44" />
+      <Setter Property="TextAlignment" Value="Center" /><Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="TextBlock.h1"><Setter Property="FontSize" Value="21" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+    <Style Selector="TextBlock.h2"><Setter Property="FontSize" Value="16" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="TextWrapping" Value="Wrap" /></Style>
+    <Style Selector="TextBlock.note"><Setter Property="Foreground" Value="{StaticResource Quiet}" /><Setter Property="TextWrapping" Value="Wrap" /><Setter Property="FontSize" Value="13" /></Style>
+    <Style Selector="TextBox"><Setter Property="CornerRadius" Value="7" /><Setter Property="MinHeight" Value="39" /><Setter Property="VerticalContentAlignment" Value="Center" /></Style>
+    <Style Selector="ComboBox"><Setter Property="MinHeight" Value="39" /><Setter Property="HorizontalAlignment" Value="Stretch" /><Setter Property="CornerRadius" Value="7" /></Style>
+    <Style Selector="Button">
+      <Setter Property="Background" Value="#E8F0EC" /><Setter Property="Foreground" Value="{StaticResource Ink}" />
+      <Setter Property="CornerRadius" Value="8" /><Setter Property="MinHeight" Value="38" /><Setter Property="Padding" Value="12,6" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" /><Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.primary"><Setter Property="Background" Value="{StaticResource Pine}" /><Setter Property="Foreground" Value="White" /></Style>
+    <Style Selector="Button.danger"><Setter Property="Foreground" Value="#A53824" /><Setter Property="Background" Value="#FDECE7" /></Style>
+    <Style Selector="Button.flat"><Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" /><Setter Property="Padding" Value="5,4" /><Setter Property="HorizontalContentAlignment" Value="Left" /></Style>
+    <Style Selector="WrapPanel"><Setter Property="ItemSpacing" Value="6" /><Setter Property="LineSpacing" Value="5" /></Style>
+    <Style Selector="CheckBox"><Setter Property="MinHeight" Value="38" /></Style>
+    <!-- Fluent places the 32-unit check glyph at the top of taller touch targets. -->
+    <Style Selector="CheckBox[VerticalContentAlignment=Center] /template/ Grid#RootGrid > Grid">
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="TabItem"><Setter Property="Padding" Value="10,8" /><Setter Property="FontSize" Value="15" /><Setter Property="MinHeight" Value="44" /></Style>
+    <Style Selector="TabControl"><Setter Property="Padding" Value="0,10,0,0" /></Style>
+    <Style Selector="ScrollViewer"><Setter Property="AllowAutoHide" Value="True" /></Style>
+    <Style Selector=":is(UserControl).phone Button"><Setter Property="MinHeight" Value="44" /><Setter Property="Padding" Value="9,6" /></Style>
+    <Style Selector=":is(UserControl).phone TabItem"><Setter Property="Padding" Value="9,7" /><Setter Property="FontSize" Value="14" /></Style>
+  </Application.Styles>
+</Application>
