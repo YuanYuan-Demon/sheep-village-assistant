@@ -3,7 +3,8 @@
 param(
     [string]$AndroidSdk = $env:ANDROID_HOME,
     [string]$JavaSdk = $env:JAVA_HOME,
-    [string]$DotNet = 'dotnet'
+    [string]$DotNet = 'dotnet',
+    [string]$OutputDirectory
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -26,7 +27,10 @@ function Digest([string]$file) {
 }
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
-    $out = Join-Path $PWD 'publish/Dual'
+    $out = if ($OutputDirectory) {
+        # A separate, fresh staging directory keeps old local builds out of release packages.
+        (New-Item -ItemType Directory -Path $OutputDirectory).FullName
+    } else { Join-Path $PWD 'publish/Dual' }
     $windows = Join-Path $out 'Windows'
     $android = Join-Path $out 'Android'
     $zip = Join-Path $out 'SheepAssistant-Avalonia-win-x64.zip'

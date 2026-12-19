@@ -7,9 +7,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationId>com.sheepassistant.mobile</ApplicationId>
     <ApplicationTitle>羊村助手</ApplicationTitle>
-    <Version>1.0.5</Version>
-    <ApplicationVersion>6</ApplicationVersion>
-    <ApplicationDisplayVersion>1.0.5</ApplicationDisplayVersion>
+    <Version>1.0.6</Version>
+    <ApplicationVersion>7</ApplicationVersion>
+    <ApplicationDisplayVersion>$(Version)</ApplicationDisplayVersion>
     <RuntimeIdentifiers>android-arm64;android-x64</RuntimeIdentifiers>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
     <AndroidUseAssemblyStore>true</AndroidUseAssemblyStore>

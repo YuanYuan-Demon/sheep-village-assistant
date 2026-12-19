@@ -1,4 +1,4 @@
-name: Publish Windows release
+name: Prepare Windows release draft
 on:
   push:
     tags: ['v*']
@@ -33,8 +33,8 @@ jobs:
         run: |
           Compress-Archive -Path publish/* -DestinationPath SheepAssistant-win-x64.zip
           (Get-FileHash SheepAssistant-win-x64.zip -Algorithm SHA256).Hash | Set-Content SheepAssistant-win-x64.sha256 -NoNewline
-      - name: Create release
+      - name: Stage legacy WPF assets until Windows and signed Android packages are verified
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME SheepAssistant-win-x64.zip SheepAssistant-win-x64.sha256 --verify-tag --generate-notes
+        run: gh release create $env:GITHUB_REF_NAME SheepAssistant-win-x64.zip SheepAssistant-win-x64.sha256 --verify-tag --draft --generate-notes

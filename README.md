@@ -1,11 +1,13 @@
 # 羊村助手 · .NET 10
 
-## Windows + Android 双端候选版
+## Windows + Android 正式版
+
+[最新正式版与 SHA-256 校验文件](https://github.com/YuanYuan-Demon/sheep-village-assistant/releases/latest) · [Windows x64 安装包](https://github.com/YuanYuan-Demon/sheep-village-assistant/releases/latest/download/SheepAssistant-Avalonia-win-x64-Setup.exe) · [免安装 ZIP](https://github.com/YuanYuan-Demon/sheep-village-assistant/releases/latest/download/SheepAssistant-Avalonia-win-x64.zip) · [Android APK](https://github.com/YuanYuan-Demon/sheep-village-assistant/releases/latest/download/SheepAssistant-Android.apk)
 
 新入口见 `SheepAssistant.Dual.slnx`。`SheepAssistant.Client` 使用 Avalonia 12 和 CommunityToolkit.Mvvm，共享账号、任务、定时、前线与日志界面，复用 `SheepAssistant.Core`；Windows 和 Android 宿主负责系统凭据保护、浏览器、更新与生命周期。验证范围及续开发说明见 [PROGRESS.md](PROGRESS.md)。原 WPF 工程、原发布目录和原更新通道保留。
 
-- **Windows x64**：解压 `publish/Dual/SheepAssistant-Avalonia-win-x64.zip` 后运行 `SheepAssistant.exe`，勿单独复制 EXE。本机也可运行 `publish/Dual/Windows/SheepAssistant.exe`。普通启动沿用原版 `%LOCALAPPDATA%/SheepAssistant/v2`、DPAPI 和实例锁，两版不要同时运行。使用前建议关闭两版并备份整个 v2 目录。回退时关闭新版，运行原 `publish/SheepAssistant/羊村助手.exe`。
-- **Android 9+（arm64-v8a / x86_64）**：`publish/Dual/SheepAssistant-Android-test.apk` 为 1.0.5 本地测试签名包。短横屏下运行范围和按钮移至队列右侧；分屏空间不足时可上下滚动。相同测试证书的旧包可直接覆盖安装，请勿先卸载或清除数据。配置在应用私有目录，密码与会话由 Android Keystore 保护。不要将 Windows `.bin` 移植到手机。详见[真机验收清单](ANDROID-CHECKLIST.md)。
+- **Windows x64**：安装后从开始菜单打开「羊村助手 (Avalonia)」，或完整解压免安装 ZIP 后运行 `SheepAssistant.exe`。Windows 程序未做代码签名，可能出现 SmartScreen 或「未知发布者」提示，请核对来源和 SHA-256。两版沿用 `%LOCALAPPDATA%/SheepAssistant/v2`、DPAPI 和实例锁，不要同时运行。建议关闭两版并备份整个 v2 目录，卸载安装版不会删除配置。`SheepAssistant-win-x64.zip` 仅供旧版 WPF 更新。
+- **Android 9+（arm64-v8a / x86_64）**：正式包与本地测试包签名不同，不能覆盖安装。**先在测试版「设置 → 导出配置」，将文件保存到应用外并确认可读，再卸载测试版、安装正式 APK、导入配置并重新登录。** 卸载会清除应用数据。配置在应用私有目录，密码与会话由 Android Keystore 保护。不要将 Windows `.bin` 移植到手机。详见[真机验收清单](ANDROID-CHECKLIST.md)。
 - **双端拖动排序**：按住任务或账号右侧的「≡」上下拖动，当前行高亮跟手，相邻行让位。松手落位并保存顺序；在列表外松手、按返回键或 Esc 可取消。滑动行内其他区域仍可滚动列表。
 - **截图**：主界面允许截图，浏览器登录弹窗仍禁止截图。Android 13 及以上关闭最近任务中的界面快照。分享截图前请遮挡登录名、UID、验证码和日志里的个人信息。
 - **迁移配置**：设置 → 导出配置 → 在另一设备导入。文件含登录名、UID 和任务参数，务必私下传输。新配置追加、不覆盖，重复 UID 拒绝导入；不导入密码、会话、历史或自动执行授权。手动登录确认 UID 后再勾选。
@@ -23,7 +25,7 @@ dotnet run -c Release --project src/SheepAssistant.Windows -- --offline-smoke
 pwsh -NoProfile -File scripts/Publish-Dual.ps1 -AndroidSdk $env:ANDROID_HOME -JavaSdk $env:JAVA_HOME
 ```
 
-脚本可用 `-DotNet` 指定 SDK 的 dotnet.exe。`--offline-smoke` 创建独立临时目录，不读取真实账号、恢复定时或检查更新；不带该选项时为正常使用。双端发布脚本只生成本地文件，不推送、安装或发布到 GitHub。
+脚本可用 `-DotNet` 指定 SDK 的 dotnet.exe，`-OutputDirectory` 指定全新的输出目录。`--offline-smoke` 创建独立临时目录，不读取真实账号、恢复定时或检查更新；不带该选项时为正常使用。双端脚本只生成本地文件，`SheepAssistant-Android-test.apk` 仅供测试，不可发布。
 
 ## 原 WPF 版使用说明
 
@@ -100,7 +102,7 @@ pwsh -NoProfile -File scripts/Invoke-LocalCI.ps1 -Revision HEAD
 
 确认没有其他 Git 钩子配置后，运行 `git config --local core.hooksPath .githooks` 即可为当前仓库启用自动检查。推送分支时，钩子把待推送的提交检出到临时目录，再运行 `.github/workflows/dotnet.yml` 的 `verify` 作业。检查失败会阻止推送。一次推送中相同的提交只检查一次，删除分支和推送标签会跳过。可用 `git config --local --unset core.hooksPath` 恢复默认钩子目录。
 
-本地验证包括桌面构建、离线回归测试、Windows 窗口测试、x64 打包和更新包校验。运行结束后清理临时副本，保留日常使用的 `publish/SheepAssistant`。本地不上传产物，也不运行 `release.yml`。GitHub 上的验证和正式发布仍由各自的工作流触发。
+本地验证包括桌面构建、离线回归测试、Windows 窗口测试、x64 打包和更新包校验。运行结束后清理临时副本，保留日常使用的 `publish/SheepAssistant`。本地不上传产物，也不运行 `release.yml`。GitHub 上的验证和发布草稿由各自的工作流触发。
 
 ## 使用流程
 
@@ -155,7 +157,9 @@ pwsh -NoProfile -File scripts/Invoke-LocalCI.ps1 -Revision HEAD
 
 WPF UI 4.2.0 FluentWindow + 主题字典；MainViewModel 提供命令、运行状态与任务进度，窗口仍负责验证码、对话框及配置编辑。扩展任务需实现 ITaskHandler、注册 TaskRegistry，并增加类型及界面参数（添加任务菜单直接从注册表生成），QueueRunner 无需改动。点击主窗口的关闭按钮或按 Alt+F4 退出助手。运行中关闭会先取消各账号的任务，保存运行记录后自动退出。助手不驻留系统托盘，也不设置开机自启。
 
-版本 1.0.0；首次正式发布时在 main 对应提交上创建匹配版本的 v1.0.0 标签，Release workflow 运行测试、打包、SHA256、发布。检查更新按钮从固定 GitHub 仓库读取正式版本，用户确认后下载和校验，在本机独立版本目录解压，启动新版并保留旧目录；不会静默下载或替换正在运行的文件。SHA256 只能验证传输与发布资产一致，当前尚无 Authenticode 签名。最小化到任务栏时定时任务仍可运行。关闭助手或系统睡眠后，定时任务不会执行。
+在 main 对应提交上创建匹配版本的 `vX.Y.Z` 标签后，Release workflow 运行测试并将旧版 WPF 更新包和 SHA-256 上传至草稿。使用 NSIS 3 编译 `scripts/WindowsInstaller.nsi`（参数见文件首行，输入为已验证的 Avalonia ZIP 解压目录）。使用仓库外的正式密钥签署 Android APK，核对证书指纹和版本。补齐安装包、免安装 ZIP、正式 APK 及各自的 SHA-256，验证后再公开草稿。
+
+检查更新按钮从固定 GitHub 仓库读取正式版本，用户确认后下载和校验，在本机独立版本目录解压，启动新版并保留旧目录；不会静默下载或替换正在运行的文件。SHA256 只能验证传输与发布资产一致，当前尚无 Authenticode 签名。最小化到任务栏时定时任务仍可运行。关闭助手或系统睡眠后，定时任务不会执行。
 
 启动时自动检查正式版本（可在“更新设置”中关闭）；仅通知用户，不会未经确认安装。队列执行服务与任务处理器解耦，新增 Windows 测试覆盖 Fluent 主窗口 XAML 构造、ViewModel 命令、进度、取消、版本比较、更新路径与自动检查偏好。当前更新渠道仅 x64，更新安装尚需真实发布包联调；未启用代码签名。
 
