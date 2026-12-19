@@ -1,5 +1,31 @@
 # 羊村助手 · .NET 10
 
+## Windows + Android 双端候选版
+
+新入口见 `SheepAssistant.Dual.slnx`。`SheepAssistant.Client` 使用 Avalonia 12 和 CommunityToolkit.Mvvm，共享账号、任务、定时、前线与日志界面，复用 `SheepAssistant.Core`；Windows 和 Android 宿主负责系统凭据保护、浏览器、更新与生命周期。验证范围及续开发说明见 [PROGRESS.md](PROGRESS.md)。原 WPF 工程、原发布目录和原更新通道保留。
+
+- **Windows x64**：解压 `publish/Dual/SheepAssistant-Avalonia-win-x64.zip` 后运行 `SheepAssistant.exe`，勿单独复制 EXE。本机也可运行 `publish/Dual/Windows/SheepAssistant.exe`。普通启动沿用原版 `%LOCALAPPDATA%/SheepAssistant/v2`、DPAPI 和实例锁，两版不要同时运行。使用前建议关闭两版并备份整个 v2 目录。回退时关闭新版，运行原 `publish/SheepAssistant/羊村助手.exe`。
+- **Android 9+（arm64-v8a / x86_64）**：`publish/Dual/SheepAssistant-Android-test.apk` 为 1.0.5 本地测试签名包。短横屏下运行范围和按钮移至队列右侧；分屏空间不足时可上下滚动。相同测试证书的旧包可直接覆盖安装，请勿先卸载或清除数据。配置在应用私有目录，密码与会话由 Android Keystore 保护。不要将 Windows `.bin` 移植到手机。详见[真机验收清单](ANDROID-CHECKLIST.md)。
+- **双端拖动排序**：按住任务或账号右侧的「≡」上下拖动，当前行高亮跟手，相邻行让位。松手落位并保存顺序；在列表外松手、按返回键或 Esc 可取消。滑动行内其他区域仍可滚动列表。
+- **截图**：主界面允许截图，浏览器登录弹窗仍禁止截图。Android 13 及以上关闭最近任务中的界面快照。分享截图前请遮挡登录名、UID、验证码和日志里的个人信息。
+- **迁移配置**：设置 → 导出配置 → 在另一设备导入。文件含登录名、UID 和任务参数，务必私下传输。新配置追加、不覆盖，重复 UID 拒绝导入；不导入密码、会话、历史或自动执行授权。手动登录确认 UID 后再勾选。
+- **执行边界**：先离线模拟，再按需要联网预览。联网执行前要绑定角色并确认。新版不因旧版启用了定时而直接执行；须在设置中单独授权。Windows 两版共用定时设置和当日标记，不同设备之间没有互斥锁。手机退至后台不触发定时或派工，系统可能终止进程，不能当作后台常驻服务。
+
+### 构建与离线验证
+
+Windows x64、PowerShell 7、.NET 10 SDK。只构建 Windows 时不需要 Android 工作负载。完整发布需 `dotnet workload install android`、JDK 21、Android SDK platform 36、platform-tools 和 build-tools 36.0.0。
+
+```powershell
+dotnet run -c Release --project tests/SheepAssistant.Client.Tests
+dotnet run -c Release --project src/SheepAssistant.Windows -- --offline-smoke
+# 顺序运行三组测试、发布 EXE、检验 ZIP 并离线启动、发布并校验 APK
+pwsh -NoProfile -File scripts/Publish-Dual.ps1 -AndroidSdk $env:ANDROID_HOME -JavaSdk $env:JAVA_HOME
+```
+
+脚本可用 `-DotNet` 指定 SDK 的 dotnet.exe。`--offline-smoke` 创建独立临时目录，不读取真实账号、恢复定时或检查更新；不带该选项时为正常使用。双端发布脚本只生成本地文件，不推送、安装或发布到 GitHub。
+
+## 原 WPF 版使用说明
+
 Windows 桌面工具，基于 C# / WPF / .NET 10，不需要 Node.js。迁移自项目附件中的 .NET Framework 4.8 + TypeScript 工具。参考 [MAA](https://github.com/MaaAssistantArknights/MaaAssistantArknights) dev-v2 的 WPF 前端、任务队列与启动账号切换的设计，独立实现羊村的 HTTP/AMF 通信与账号队列，不复制 MAA C++ 或 UI 源码。
 
 ## 功能
