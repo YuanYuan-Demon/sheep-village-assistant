@@ -11,6 +11,15 @@
       <Button Content="保存定时设置" Command="{Binding SaveScheduleCommand}" Classes="primary" />
     </StackPanel></Border>
     <Border Classes="card"><StackPanel Spacing="8">
+      <TextBlock Classes="h2" Text="拖拽防误操作" />
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+        <TextBlock Text="最短按住时间（秒）" VerticalAlignment="Center" TextWrapping="Wrap" />
+        <NumericUpDown x:Name="DragDelay" Grid.Column="1" Width="160" Minimum="0" Maximum="5" Increment="0.001"
+                       FormatString="0.000" Value="{Binding DragDelaySeconds, Mode=TwoWay}" />
+      </Grid>
+      <TextBlock Classes="note" Text="拖动任务或账号时，从按下到松手不足此时间，不改变顺序。可设 0–5 秒，精确到 0.001 秒。默认 0.5 秒，设为 0 关闭。修改后自动保存。" />
+    </StackPanel></Border>
+    <Border Classes="card"><StackPanel Spacing="8">
       <TextBlock Classes="h2" Text="配置迁移" />
       <TextBlock Classes="note" Text="只传输 profiles.json（含登录名与 UID，请妥善保存）。不会传输密码、Cookie 或定时授权。导入采用追加方式，新账号默认不勾选。" />
       <WrapPanel><Button Content="导入配置…" Click="Import" /><Button Content="导出配置…" Click="Export" /></WrapPanel>

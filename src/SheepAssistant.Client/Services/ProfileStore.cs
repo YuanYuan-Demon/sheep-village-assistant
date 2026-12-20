@@ -30,6 +30,9 @@ public sealed class ProfileStore
     public void SaveOverview(IEnumerable<string> keys) => Write(OverviewFile, JsonSerializer.SerializeToUtf8Bytes(keys));
     public bool LoadAutoCheck() => !File.Exists(AutoCheckFile) || JsonSerializer.Deserialize<bool>(File.ReadAllBytes(AutoCheckFile));
     public void SaveAutoCheck(bool value) => Write(AutoCheckFile,JsonSerializer.SerializeToUtf8Bytes(value));
+    string DragDelayFile => Path.Combine(folder, "drag-delay.json");
+    public decimal LoadDragDelay() => File.Exists(DragDelayFile) ? JsonSerializer.Deserialize<decimal>(File.ReadAllBytes(DragDelayFile)) : 0.5m;
+    public void SaveDragDelay(decimal seconds) => Write(DragDelayFile, JsonSerializer.SerializeToUtf8Bytes(seconds));
     public string BrowserFolder(Guid id) => Path.Combine(folder,"browser",id.ToString("N"));
     public string PasswordLoginFolder(Guid id) => Path.Combine(folder,"private-login",id.ToString("N"));
     public void ClearBrowser(Guid id) { var path = BrowserFolder(id); if (Directory.Exists(path)) Directory.Delete(path,true); }

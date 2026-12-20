@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 
 namespace SheepAssistant.Client;
@@ -12,6 +13,7 @@ public sealed partial class MainView
     sealed record RowPress(IPointer Pointer, Border Row, Point Start, long Timestamp);
     RowPress? press;
     RowDrag? drag, settling;
+    IDisposable? hideDragHint;
 
     void BeginDrag(object? sender, PointerPressedEventArgs e)
     {
@@ -37,7 +39,7 @@ public sealed partial class MainView
         if (index < 0) return;
         e.PreventGestureRecognition();
         e.Pointer.Capture(this);
-        drag = new RowDrag(top, e.Pointer, list, panel, viewport, rows, index, origin.Y);
+        drag = new RowDrag(top, e.Pointer, list, panel, viewport, rows, index, origin.Y, start.Timestamp);
         e.Handled = true;
     }
 
@@ -65,8 +67,16 @@ public sealed partial class MainView
     {
         if (press?.Pointer == e.Pointer) press = null;
         if (drag == null || drag.Pointer != e.Pointer) return;
-        drag.Move(e, releasing: true);
-        FinishDrag(model);
+        // Count from the original press, including the touch hold before capture.
+        bool commit = model != null && drag.PressDuration >= TimeSpan.FromSeconds((double)model.DragDelaySeconds);
+        if (commit) drag.Move(e, releasing: true);
+        else if (drag.Lifted && model != null)
+        {
+            DragHintText.Text = $"按住不足 {model.DragDelaySeconds:0.0##} 秒，顺序未改变";
+            DragHint.IsVisible = true;
+            hideDragHint = DispatcherTimer.RunOnce(() => DragHint.IsVisible = false, TimeSpan.FromSeconds(2));
+        }
+        FinishDrag(commit ? model : null);
         e.Handled = true;
     }
 
@@ -81,6 +91,9 @@ public sealed partial class MainView
 
     void CancelDrag()
     {
+        hideDragHint?.Dispose();
+        hideDragHint = null;
+        DragHint.IsVisible = false;
         press = null;
         settling?.Reset();
         settling = null;
@@ -112,9 +125,11 @@ public sealed partial class MainView
     }
 
     sealed class RowDrag(TopLevel host, IPointer pointer, ItemsControl list, Panel panel,
-        ScrollViewer viewport, Row[] rows, int source, double startY)
+        ScrollViewer viewport, Row[] rows, int source, double startY, long pressedAt)
     {
         public IPointer Pointer => pointer;
+        public TimeSpan PressDuration => Stopwatch.GetElapsedTime(pressedAt);
+        public bool Lifted => lifted;
         readonly Row picked = rows[source];
         int target = source;
         bool lifted, pending, stopped;

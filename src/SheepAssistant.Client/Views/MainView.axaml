@@ -42,6 +42,10 @@
         <TextBlock Text="{Binding Current.Progress}" Grid.Column="1" Margin="6,0,0,0" MaxWidth="140" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Pine}" />
       </Grid>
     </Grid>
+    <Border x:Name="DragHint" IsVisible="False" IsHitTestVisible="False" Background="{StaticResource Ink}"
+            HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="12,0,12,38" Padding="14,9" CornerRadius="8">
+      <TextBlock x:Name="DragHintText" Foreground="White" TextWrapping="Wrap" TextAlignment="Center" />
+    </Border>
     <Border Background="#880B2723" IsVisible="{Binding Prompting}" Padding="12,6">
       <Border Classes="card" MaxWidth="480" Padding="12,10" VerticalAlignment="Center">
         <Grid RowDefinitions="*,Auto,Auto">

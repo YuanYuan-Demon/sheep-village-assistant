@@ -24,6 +24,18 @@ public sealed partial class ShellViewModel
     [ObservableProperty] string at = "08:00";
     [ObservableProperty] bool autoCheck;
     [ObservableProperty] string scheduleStatus = "定时关闭";
+    decimal dragDelaySeconds = 0.5m;
+    public decimal DragDelaySeconds
+    {
+        get => dragDelaySeconds;
+        set
+        {
+            if (!CanEdit || !SetProperty(ref dragDelaySeconds, NormalizeDragDelay(value))) return;
+            try { Store.SaveDragDelay(DragDelaySeconds); }
+            catch { Status = "拖拽防误操作时间仅本次生效，无法保存到本机"; }
+        }
+    }
+    static decimal NormalizeDragDelay(decimal seconds) => Math.Round(Math.Clamp(seconds, 0m, 5m), 3, MidpointRounding.AwayFromZero);
     string Authorization => Path.Combine(workspace.Root, "avalonia-schedule.json");
     void LoadSettings()
     {
@@ -38,6 +50,8 @@ public sealed partial class ShellViewModel
         }
         catch { ScheduleStatus = "定时配置异常，已禁用"; }
         try { AutoCheck = CanUpdate && Store.LoadAutoCheck(); } catch { AutoCheck = false; }
+        try { dragDelaySeconds = NormalizeDragDelay(Store.LoadDragDelay()); }
+        catch { Status = "无法读取拖拽设置，已使用默认值 0.5 秒"; }
     }
     partial void OnAllLogsChanged(bool value) => RefreshLogs();
     void RefreshLogs()

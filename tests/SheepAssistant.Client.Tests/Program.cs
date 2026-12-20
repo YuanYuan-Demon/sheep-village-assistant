@@ -387,7 +387,7 @@ static class Program
             Reachable(queue.GetVisualDescendants().OfType<TextBox>().Single(t => t.Name == "TaskName")),
             "short desktop keeps queue and editor side by side");
     }
-    static void CheckTouchDrag(Window window, MainView root, ShellViewModel vm)
+    static void CheckTouchDrag(Window window, MainView root, ShellViewModel vm, string folder)
     {
         void Render()
         {
@@ -461,6 +461,7 @@ static class Program
             var start = RowPoint(moving, "title"); var first = RowPoint(previous, "title");
             var above = new Point(first.X, 1);
             window.MouseDown(start, MouseButton.Left);
+            if (vm.DragDelaySeconds > 0) Thread.Sleep(550);
             window.MouseMove(first, RawInputModifiers.LeftMouseButton); Render();
             window.MouseMove(above, RawInputModifiers.LeftMouseButton); Render();
             Thread.Sleep(170); Render();
@@ -471,7 +472,50 @@ static class Program
                 $"{typeof(T).Name} settles at the top after overshooting");
         }
         window.Width = 1160; window.Height = 800; Render();
+        Check(vm.DragDelaySeconds == 0.5m, "drag guard defaults to half a second");
+        var original = vm.Current.Tasks.ToArray();
+        var hint = root.FindControl<TextBlock>("DragHintText")!;
+        var handle = Handle(original[0]);
+        using (var tap = window.TouchBegin(handle)) window.TouchEnd(tap, handle);
+        Render();
+        Check(!hint.IsEffectivelyVisible, "tapping the handle does not show a drag warning");
+        var selectedTask = vm.SelectedTask!;
+        var movingTask = original.First(t => t != selectedTask);
+        var from = RowPoint(movingTask, "title"); var to = RowPoint(selectedTask, "title");
+        window.MouseDown(from, MouseButton.Left);
+        window.MouseMove(to, RawInputModifiers.LeftMouseButton); Render();
+        window.MouseUp(to, MouseButton.Left);
+        Render(); Thread.Sleep(170); Render();
+        Check(vm.Current.Tasks.SequenceEqual(original) && !vm.Editing, "quick mouse drag neither reorders nor edits");
+        Check(hint.IsEffectivelyVisible && hint.Text == $"按住不足 {0.5m:0.0} 秒，顺序未改变", "short drag explains why order stayed unchanged");
+        vm.DragDelaySeconds = 0.825m;
+        using (var finger = window.TouchBegin(Handle(original[0])))
+        {
+            var destination = Handle(original[1]);
+            window.TouchMove(finger, destination); window.TouchEnd(finger, destination);
+            Render(); Thread.Sleep(170); Render();
+            Check(vm.Current.Tasks.SequenceEqual(original), "quick touch handle drag preserves order");
+            Check(hint.IsEffectivelyVisible && hint.Text!.Contains($"{0.825m:0.000} 秒"), "touch warning reflects the millisecond threshold");
+        }
+        // Process native timer events; RunJobs alone only drains queued dispatcher operations.
+        using (var wait = new CancellationTokenSource(TimeSpan.FromMilliseconds(2200)))
+            Dispatcher.UIThread.MainLoop(wait.Token);
+        Render();
+        Check(!hint.IsEffectivelyVisible, "short drag warning disappears automatically");
+        vm.DragDelaySeconds = 0.5m;
         DragPastTop(vm.Current.Tasks);
+        Check(!hint.IsEffectivelyVisible, "successful drop does not show a warning");
+        vm.Page = 4; Render();
+        var delay = root.GetVisualDescendants().OfType<NumericUpDown>().Single(n => n.Name == "DragDelay");
+        Check(delay.Value == 0.5m, "settings show the default drag guard");
+        Check(delay.Increment == 0.001m && delay.FormatString == "0.000", "drag guard uses millisecond steps and three decimal places");
+        delay.SetCurrentValue(NumericUpDown.ValueProperty, (decimal?)0.125m); Render();
+        Check(vm.DragDelaySeconds == 0.125m && new ProfileStore(folder).LoadDragDelay() == 0.125m, "drag guard saves milliseconds automatically");
+        vm.DragDelaySeconds = 0.0005m;
+        Check(vm.DragDelaySeconds == 0.001m && new ProfileStore(folder).LoadDragDelay() == 0.001m, "drag guard rounds to the nearest millisecond");
+        delay.SetCurrentValue(NumericUpDown.ValueProperty, (decimal?)0m); Render();
+        Check(vm.DragDelaySeconds == 0 && new ProfileStore(folder).LoadDragDelay() == 0, "zero disables the drag guard");
+        vm.Page = 0; Render();
         var topItem = vm.Current.Tasks[0];
         var below = new Point(Handle(topItem).X, window.Height - 1);
         using (var finger = window.TouchBegin(Handle(topItem)))
@@ -497,6 +541,7 @@ static class Program
         }
         window.Width = 360; window.Height = 730; Render();
         Drag(vm.Current.Tasks, true);
+        Check(!hint.IsEffectivelyVisible, "Escape does not show a drag warning");
         Drag(vm.Current.Tasks, false);
         var tasks = vm.Current.Tasks;
         var saved = tasks.ToArray();
@@ -672,6 +717,14 @@ static class Program
                     Check(uid.TextLayout.TextLines.Count == 1 && !uid.TextLayout.TextLines[0].HasCollapsed &&
                         uid.TextLayout.Width <= uid.Bounds.Width + 1, $"{width}px short account name leaves room for full UID");
                 }
+                if (i == 4)
+                {
+                    var delay = root.GetVisualDescendants().OfType<NumericUpDown>().Single(n => n.Name == "DragDelay");
+                    var editor = delay.GetVisualDescendants().OfType<TextBox>().Single();
+                    var scroll = editor.GetVisualDescendants().OfType<ScrollViewer>().Single();
+                    Check(editor.Text == $"{0.5m:0.000}" && scroll.Viewport.Width > 0 && scroll.Extent.Width <= scroll.Viewport.Width,
+                        $"{width}px drag delay fits all three decimals without horizontal scrolling");
+                }
             }
             if (width == 360)
             {
@@ -683,7 +736,7 @@ static class Program
         }
         CheckShortQueue(window, root, vm);
         Check(vm.Flush() && vm.Current.Tasks.Count == 3 && vm.Current.Tasks.All(t => t.Spec.Options.MaxHires == 3), "switching widths and tabs retains drafts");
-        CheckTouchDrag(window, root, vm);
+        CheckTouchDrag(window, root, vm, folder);
         CheckWhitelistView(window, Path.Combine(Path.GetDirectoryName(folder)!, "whitelist"));
         CheckBackgroundCaptcha(window, Path.Combine(folder, "challenge"));
         window.Close();
