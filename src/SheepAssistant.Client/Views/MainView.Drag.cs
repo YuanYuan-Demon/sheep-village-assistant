@@ -143,6 +143,7 @@ public sealed partial class MainView
             if (!lifted)
             {
                 if (releasing || Math.Abs(dy) < 3) return;
+                list.Classes.Add("reordering");
                 picked.Lift();
                 picked.Container.RenderTransform = picked.Offset;
                 lifted = true;
@@ -191,6 +192,13 @@ public sealed partial class MainView
                 }
                 picked.Lift();
             }
+            // A row clamped to the list edge can already be in its final slot.
+            if (rows.All(row => row.Offset.Y == 0))
+            {
+                Reset();
+                done();
+                return;
+            }
             foreach (var row in rows)
             {
                 row.From = row.Offset.Y;
@@ -224,6 +232,7 @@ public sealed partial class MainView
         {
             stopped = true;
             foreach (var row in rows) row.Clear();
+            list.Classes.Remove("reordering");
         }
     }
 }

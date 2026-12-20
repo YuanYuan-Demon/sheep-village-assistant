@@ -400,6 +400,24 @@ static class Program
                 t.IsEffectivelyVisible && t.Classes.Contains("handle") && t.DataContext == item);
             return handle.TranslatePoint(new Point(handle.Bounds.Width / 2, handle.Bounds.Height / 2), window)!.Value;
         }
+        bool OnlyHighlighted(object expected)
+        {
+            var highlighted = root.GetVisualDescendants().OfType<Border>().Where(b =>
+                b.IsEffectivelyVisible && b.Classes.Contains("row") && b.DataContext?.GetType() == expected.GetType() &&
+                b.Background is Avalonia.Media.ISolidColorBrush { Color.A: > 0 });
+            return highlighted.Select(b => b.DataContext).SequenceEqual([expected]);
+        }
+        void WaitForDrop()
+        {
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            do
+            {
+                Render();
+                if (!root.GetVisualDescendants().OfType<ItemsControl>().Any(c => c.Classes.Contains("reordering"))) return;
+                Thread.Sleep(16);
+            } while (timer.ElapsedMilliseconds < 1000);
+            throw new TimeoutException("Drag style still active after drop animation");
+        }
         Point RowPoint(object item, string area)
         {
             var row = root.GetVisualDescendants().OfType<Border>().Single(b =>
@@ -433,9 +451,11 @@ static class Program
         void Drag<T>(IList<T> rows, bool cancel) where T : class
         {
             var first = rows[0]; var second = rows[1];
+            object selected = first is TaskItem ? vm.SelectedTask! : vm.Current;
             var start = Handle(first); var end = Handle(second);
             using var finger = window.TouchBegin(start);
             window.TouchMove(finger, end); Render();
+            Check(OnlyHighlighted(first), $"{typeof(T).Name} only the moving row is highlighted");
             Check(Math.Abs(Handle(first).Y - end.Y) < 2 && rows[0] == first,
                 $"{typeof(T).Name} follows touch before committing");
             Thread.Sleep(170); Render();
@@ -450,14 +470,15 @@ static class Program
             Check(Math.Abs(before - release.Y) < 2 && (cancel
                 ? after > start.Y && after <= before + 1
                 : after >= before - 1 && after < end.Y), "release eases from the last touch position");
-            Render();
-            Thread.Sleep(170); Render();
+            WaitForDrop();
             Check(rows[0] == (cancel ? first : second) && rows[1] == (cancel ? second : first) &&
                 Math.Abs(Handle(rows[0]).Y - start.Y) < 2, cancel ? "Escape restores rows" : "drop commits once and settles");
+            Check(OnlyHighlighted(selected), cancel ? "Escape restores the original highlight" : "drop restores the original highlight");
         }
         void DragPastTop<T>(IList<T> rows) where T : class
         {
             var moving = rows[^1]; var previous = rows[0];
+            object selected = moving is TaskItem ? vm.SelectedTask! : vm.Current;
             var start = RowPoint(moving, "title"); var first = RowPoint(previous, "title");
             var above = new Point(first.X, 1);
             window.MouseDown(start, MouseButton.Left);
@@ -465,11 +486,13 @@ static class Program
             window.MouseMove(first, RawInputModifiers.LeftMouseButton); Render();
             window.MouseMove(above, RawInputModifiers.LeftMouseButton); Render();
             Thread.Sleep(170); Render();
+            Check(OnlyHighlighted(moving), $"{typeof(T).Name} only the lifted row is highlighted above the viewport");
             Check(rows[0] == previous && Math.Abs(RowPoint(moving, "title").Y - first.Y) < 2 &&
                 RowPoint(previous, "title").Y > first.Y + 20, $"{typeof(T).Name} keeps the top gap open above the viewport");
-            window.MouseUp(above, MouseButton.Left); Render(); Thread.Sleep(170); Render();
+            window.MouseUp(above, MouseButton.Left); WaitForDrop();
             Check(rows[0] == moving && rows[1] == previous && Math.Abs(RowPoint(moving, "title").Y - first.Y) < 2,
                 $"{typeof(T).Name} settles at the top after overshooting");
+            Check(OnlyHighlighted(selected), $"{typeof(T).Name} selection highlight returns after settling");
         }
         window.Width = 1160; window.Height = 800; Render();
         Check(vm.DragDelaySeconds == 0.5m, "drag guard defaults to half a second");
@@ -484,9 +507,12 @@ static class Program
         var from = RowPoint(movingTask, "title"); var to = RowPoint(selectedTask, "title");
         window.MouseDown(from, MouseButton.Left);
         window.MouseMove(to, RawInputModifiers.LeftMouseButton); Render();
+        Check(OnlyHighlighted(movingTask) && OnlyHighlighted(vm.Current) && vm.SelectedTask == selectedTask,
+            "dragging another task hides the selected task highlight but keeps the account and editor");
         window.MouseUp(to, MouseButton.Left);
-        Render(); Thread.Sleep(170); Render();
+        WaitForDrop();
         Check(vm.Current.Tasks.SequenceEqual(original) && !vm.Editing, "quick mouse drag neither reorders nor edits");
+        Check(OnlyHighlighted(selectedTask), "short drag restores the selected task highlight");
         Check(hint.IsEffectivelyVisible && hint.Text == $"按住不足 {0.5m:0.0} 秒，顺序未改变", "short drag explains why order stayed unchanged");
         vm.DragDelaySeconds = 0.825m;
         using (var finger = window.TouchBegin(Handle(original[0])))

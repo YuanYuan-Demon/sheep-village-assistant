@@ -18,7 +18,7 @@
       <Setter Property="CornerRadius" Value="9" /><Setter Property="Padding" Value="6,3" />
       <Setter Property="BorderBrush" Value="#E0EBE7" /><Setter Property="BorderThickness" Value="1" />
     </Style>
-    <Style Selector="Border.row.active"><Setter Property="Background" Value="{StaticResource Mint}" /><Setter Property="BorderBrush" Value="#5BA991" /></Style>
+    <Style Selector="ItemsControl:not(.reordering) Border.row.active"><Setter Property="Background" Value="{StaticResource Mint}" /><Setter Property="BorderBrush" Value="#5BA991" /></Style>
     <Style Selector="ContentPresenter.lifted Border.row">
       <Setter Property="Background" Value="#D4F4E7" /><Setter Property="BorderBrush" Value="{StaticResource Pine}" />
       <Setter Property="BoxShadow" Value="0 3 9 0 #40173B35" />
