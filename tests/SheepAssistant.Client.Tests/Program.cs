@@ -554,6 +554,9 @@ static class Program
         App.OpenWorkspace = () => new Workspace(folder, new FakeLogin());
         AppBuilder.Configure<App>().UseSkia().UseHarfBuzz().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
         using var vm = ((App)Application.Current!).Shell!;
+        vm.Current.Profile.Name = "测试";
+        vm.Current.Profile.ExpectedUid = "1234567890";
+        vm.Current.Refresh();
         var root = new MainView { DataContext = vm };
         var window = new Window { Content = root, Width = 1180, Height = 770 };
         window.Show(); Dispatcher.UIThread.RunJobs();
@@ -573,6 +576,13 @@ static class Program
                 var page = root.GetVisualDescendants().OfType<TabControl>().Single();
                 Check(page.SelectedIndex == i && page.Bounds.Width <= width && page.Bounds.Width > 200, $"{width}px tab {i}");
                 if (i == 0) CheckQueueButtons(root, width);
+                if (i == 1)
+                {
+                    var list = root.GetVisualDescendants().OfType<AccountList>().Single(v => v.IsEffectivelyVisible);
+                    var uid = list.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "UID 1234567890");
+                    Check(uid.TextLayout.TextLines.Count == 1 && !uid.TextLayout.TextLines[0].HasCollapsed &&
+                        uid.TextLayout.Width <= uid.Bounds.Width + 1, $"{width}px short account name leaves room for full UID");
+                }
             }
             if (width == 360)
             {
