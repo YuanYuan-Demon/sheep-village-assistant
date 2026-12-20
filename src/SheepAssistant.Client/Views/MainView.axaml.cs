@@ -58,7 +58,11 @@ public sealed partial class MainView : UserControl
         AddHandler(PointerPressedEvent, BeginDrag, RoutingStrategies.Tunnel);
         AddHandler(PointerMovedEvent, MoveDrag, RoutingStrategies.Tunnel);
         AddHandler(PointerReleasedEvent, EndDrag, RoutingStrategies.Tunnel);
-        PointerCaptureLost += (_, e) => { if (drag?.Pointer == e.Pointer) FinishDrag(null); };
+        PointerCaptureLost += (_, e) =>
+        {
+            if (press?.Pointer == e.Pointer) press = null;
+            if (drag?.Pointer == e.Pointer) FinishDrag(null);
+        };
     }
     void NavigateBack(object? sender, RoutedEventArgs e)
     {

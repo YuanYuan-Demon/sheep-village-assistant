@@ -400,6 +400,36 @@ static class Program
                 t.IsEffectivelyVisible && t.Classes.Contains("handle") && t.DataContext == item);
             return handle.TranslatePoint(new Point(handle.Bounds.Width / 2, handle.Bounds.Height / 2), window)!.Value;
         }
+        Point RowPoint(object item, string area)
+        {
+            var row = root.GetVisualDescendants().OfType<Border>().Single(b =>
+                b.IsEffectivelyVisible && b.Classes.Contains("row") && b.DataContext == item);
+            Control part = area switch
+            {
+                "title" => row.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("flat")),
+                "check" => row.GetVisualDescendants().OfType<CheckBox>().Single(),
+                _ => row
+            };
+            return part.TranslatePoint(new Point(part == row ? 3 : part.Bounds.Width / 2, part.Bounds.Height / 2), window)!.Value;
+        }
+        void DragRow<T>(IList<T> rows, string area, bool touch = false) where T : class
+        {
+            var item = rows[0];
+            var start = RowPoint(item, area); var end = RowPoint(rows[1], area);
+            if (touch)
+            {
+                using var finger = window.TouchBegin(start);
+                Thread.Sleep(350); Render();
+                window.TouchMove(finger, end); window.TouchEnd(finger, end);
+            }
+            else
+            {
+                window.MouseDown(start, MouseButton.Left);
+                window.MouseMove(end, RawInputModifiers.LeftMouseButton); window.MouseUp(end, MouseButton.Left);
+            }
+            Render(); Thread.Sleep(170); Render();
+            Check(rows[1] == item && !vm.Editing, $"{typeof(T).Name} drag from {area} (touch={touch})");
+        }
         void Drag<T>(IList<T> rows, bool cancel) where T : class
         {
             var first = rows[0]; var second = rows[1];
@@ -413,7 +443,8 @@ static class Program
             var release = new Point(end.X, end.Y - 12);
             window.TouchMove(finger, release); Render();
             var before = Handle(first).Y;
-            window.TouchEnd(finger, cancel ? new Point(1, 1) : release);
+            if (cancel) root.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
+            window.TouchEnd(finger, release);
             var after = Handle(first).Y;
             // Headless may render the first easing frame inside TouchEnd.
             Check(Math.Abs(before - release.Y) < 2 && (cancel
@@ -422,7 +453,47 @@ static class Program
             Render();
             Thread.Sleep(170); Render();
             Check(rows[0] == (cancel ? first : second) && rows[1] == (cancel ? second : first) &&
-                Math.Abs(Handle(rows[0]).Y - start.Y) < 2, cancel ? "outside drop restores rows" : "drop commits once and settles");
+                Math.Abs(Handle(rows[0]).Y - start.Y) < 2, cancel ? "Escape restores rows" : "drop commits once and settles");
+        }
+        void DragPastTop<T>(IList<T> rows) where T : class
+        {
+            var moving = rows[^1]; var previous = rows[0];
+            var start = RowPoint(moving, "title"); var first = RowPoint(previous, "title");
+            var above = new Point(first.X, 1);
+            window.MouseDown(start, MouseButton.Left);
+            window.MouseMove(first, RawInputModifiers.LeftMouseButton); Render();
+            window.MouseMove(above, RawInputModifiers.LeftMouseButton); Render();
+            Thread.Sleep(170); Render();
+            Check(rows[0] == previous && Math.Abs(RowPoint(moving, "title").Y - first.Y) < 2 &&
+                RowPoint(previous, "title").Y > first.Y + 20, $"{typeof(T).Name} keeps the top gap open above the viewport");
+            window.MouseUp(above, MouseButton.Left); Render(); Thread.Sleep(170); Render();
+            Check(rows[0] == moving && rows[1] == previous && Math.Abs(RowPoint(moving, "title").Y - first.Y) < 2,
+                $"{typeof(T).Name} settles at the top after overshooting");
+        }
+        window.Width = 1160; window.Height = 800; Render();
+        DragPastTop(vm.Current.Tasks);
+        var topItem = vm.Current.Tasks[0];
+        var below = new Point(Handle(topItem).X, window.Height - 1);
+        using (var finger = window.TouchBegin(Handle(topItem)))
+        {
+            window.TouchMove(finger, below); Render();
+            window.TouchEnd(finger, below); Render(); Thread.Sleep(170); Render();
+            Check(vm.Current.Tasks[^1] == topItem, "touch drop far below the list moves to the end");
+        }
+        var edge = Handle(vm.Current.Tasks[0]);
+        using (var finger = window.TouchBegin(Handle(topItem)))
+        {
+            window.TouchMove(finger, edge); Render();
+            window.TouchEnd(finger, new Point(edge.X, 1)); Render(); Thread.Sleep(170); Render();
+            Check(vm.Current.Tasks[0] == topItem, "releasing far above the list keeps the top slot");
+        }
+        var side = new Point(1, Handle(vm.Current.Tasks[1]).Y);
+        using (var finger = window.TouchBegin(Handle(topItem)))
+        {
+            window.TouchMove(finger, side); Render();
+            Check(Math.Abs(Handle(topItem).Y - side.Y) < 2, "drag outside the side still follows pointer height");
+            window.TouchEnd(finger, side); Render(); Thread.Sleep(170); Render();
+            Check(vm.Current.Tasks[1] == topItem, "sideways drop keeps the row at the current height");
         }
         window.Width = 360; window.Height = 730; Render();
         Drag(vm.Current.Tasks, true);
@@ -443,11 +514,29 @@ static class Program
         {
             window.TouchMove(finger, new Point(155, first.Y)); Render();
             window.TouchEnd(finger, new Point(155, first.Y)); Render();
-            Check(tasks.SequenceEqual(saved) && !vm.Editing, "swiping outside handles does not reorder or edit");
+            Check(tasks.SequenceEqual(saved) && !vm.Editing, "quick swipe scrolls without reordering or editing");
         }
+        DragRow(tasks, "title");
+        DragRow(tasks, "padding");
+        DragRow(tasks, "title", touch: true);
+        var item = tasks[0]; var enabled = item.Enabled;
+        DragRow(tasks, "check");
+        Check(item.Enabled == enabled, "dragging a checkbox does not toggle it");
+        var check = RowPoint(item, "check");
+        window.MouseDown(check, MouseButton.Left); window.MouseUp(check, MouseButton.Left); Render();
+        Check(item.Enabled != enabled, "checkbox click still toggles");
+        var title = RowPoint(item, "title");
+        using (var finger = window.TouchBegin(title)) window.TouchEnd(finger, title);
+        Render();
+        Check(vm.Editing && vm.SelectedTask == item, "task tap still opens the editor");
+        vm.BackCommand.Execute(null); Render();
         vm.AddAccountCommand.Execute(null); Render();
         var current = vm.Current;
+        DragRow(vm.Accounts, "title", touch: true);
+        Check(vm.Current == current, "dragging an account title does not select it");
         Drag(vm.Accounts, false);
+        window.Width = 1160; window.Height = 800; Render();
+        DragPastTop(vm.Accounts);
         Check(vm.Current == current && vm.Flush(), "account drag preserves selected account");
     }
     static void CheckBackgroundCaptcha(Window window, string folder)

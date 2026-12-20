@@ -9,29 +9,53 @@ namespace SheepAssistant.Client;
 
 public sealed partial class MainView
 {
+    sealed record RowPress(IPointer Pointer, Border Row, Point Start, long Timestamp);
+    RowPress? press;
     RowDrag? drag, settling;
 
     void BeginDrag(object? sender, PointerPressedEventArgs e)
     {
-        if (drag != null || model is not { CanEdit: true } || top == null ||
-            !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed ||
-            e.Source is not TextBlock handle || !handle.Classes.Contains("handle") ||
-            handle.DataContext is not (TaskItem or AccountItem) ||
-            handle.FindAncestorOfType<ItemsControl>() is not { ItemsPanelRoot: { } panel } list ||
-            list.FindAncestorOfType<ScrollViewer>() is not { } viewport) return;
+        if (drag != null || model is not { CanEdit: true } || !e.Pointer.IsPrimary ||
+            !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed || e.Source is not Visual source) return;
 
+        press = null;
+        var row = source.GetSelfAndVisualAncestors().OfType<Border>().FirstOrDefault(b => b.Classes.Contains("row"));
+        if (row?.DataContext is not (TaskItem or AccountItem)) return;
         CancelDrag();
+        press = new RowPress(e.Pointer, row, e.GetPosition(this), Stopwatch.GetTimestamp());
+        if (source is TextBlock handle && handle.Classes.Contains("handle")) CaptureRow(press, e);
+    }
+
+    void CaptureRow(RowPress start, PointerEventArgs e)
+    {
+        press = null;
+        if (top == null || start.Row.FindAncestorOfType<ItemsControl>() is not { ItemsPanelRoot: { } panel } list ||
+            list.FindAncestorOfType<ScrollViewer>() is not { } viewport ||
+            this.TranslatePoint(start.Start, panel) is not { } origin) return;
         var rows = panel.Children.Select(c => new Row(c)).ToArray();
-        int index = Array.FindIndex(rows, r => r.Item == handle.DataContext);
+        int index = Array.FindIndex(rows, r => r.Item == start.Row.DataContext);
         if (index < 0) return;
         e.PreventGestureRecognition();
         e.Pointer.Capture(this);
-        drag = new RowDrag(top, e.Pointer, list, panel, viewport, rows, index, e.GetPosition(panel).Y);
+        drag = new RowDrag(top, e.Pointer, list, panel, viewport, rows, index, origin.Y);
         e.Handled = true;
     }
 
     void MoveDrag(object? sender, PointerEventArgs e)
     {
+        if (press is { } start && start.Pointer == e.Pointer)
+        {
+            if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) { press = null; return; }
+            var delta = e.GetPosition(this) - start.Start;
+            // Leave taps to the button/checkbox and quick touch swipes to the ScrollViewer.
+            if (e.Pointer.Type == PointerType.Touch && Stopwatch.GetElapsedTime(start.Timestamp).TotalMilliseconds < 300)
+            {
+                if (Math.Abs(delta.X) >= 6 || Math.Abs(delta.Y) >= 6) press = null;
+                return;
+            }
+            if (Math.Abs(delta.Y) < 4) return;
+            CaptureRow(start, e);
+        }
         if (drag == null || drag.Pointer != e.Pointer) return;
         drag.Move(e);
         e.Handled = true;
@@ -39,6 +63,7 @@ public sealed partial class MainView
 
     void EndDrag(object? sender, PointerReleasedEventArgs e)
     {
+        if (press?.Pointer == e.Pointer) press = null;
         if (drag == null || drag.Pointer != e.Pointer) return;
         drag.Move(e, releasing: true);
         FinishDrag(model);
@@ -56,6 +81,7 @@ public sealed partial class MainView
 
     void CancelDrag()
     {
+        press = null;
         settling?.Reset();
         settling = null;
         if (drag is not { } current) return;
@@ -106,13 +132,16 @@ public sealed partial class MainView
                 picked.Container.RenderTransform = picked.Offset;
                 lifted = true;
             }
-            // Hit-test the original slots, never the animated rows under the finger.
-            int next = new Rect(viewport.Bounds.Size).Contains(e.GetPosition(viewport))
-                ? Array.FindIndex(rows, row => row.Slot.Contains(point)) : -1;
-            if (next < 0) next = source;
-            // An outside release can arrive far from the last frame. Ease from what was visible.
+            // A captured drag always drops by height, even outside the list horizontally.
+            double viewTop = point.Y - e.GetPosition(viewport).Y;
+            double top = Math.Max(rows[0].Slot.Top, viewTop);
+            double bottom = Math.Min(rows[^1].Slot.Bottom, viewTop + viewport.Bounds.Height);
+            double height = picked.Slot.Height;
+            if (top >= bottom) return;
+            double y = Math.Clamp(point.Y, top, Math.BitDecrement(bottom));
+            int next = Array.FindIndex(rows, row => y < row.Slot.Bottom);
             if (!releasing)
-                picked.Offset.Y = Math.Clamp(dy, -picked.Slot.Top, Math.Max(0, panel.Bounds.Height - picked.Slot.Bottom));
+                picked.Offset.Y = Math.Clamp(picked.Slot.Top + dy, top, Math.Max(top, bottom - height)) - picked.Slot.Top;
             if (target == next) return;
             target = next;
             for (int i = 0; i < rows.Length; i++)

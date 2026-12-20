@@ -86,7 +86,7 @@
             </ItemsControl>
             </StackPanel>
           </ScrollViewer>
-          <TextBlock Grid.Row="2" Classes="note extra" Margin="0,9,0,0" Text="点击任务编辑参数，拖动 ≡ 调整顺序。" />
+          <TextBlock Grid.Row="2" Classes="note extra" Margin="0,9,0,0" Text="点击编辑，拖动整行排序（触屏请长按）。" />
         </Grid>
       </Border>
       <Border Classes="card editor" Classes.phone="{Binding Compact}" Classes.wide="{Binding Wide}" Classes.editing="{Binding Editing}" Classes.overview="{Binding Overview}">
