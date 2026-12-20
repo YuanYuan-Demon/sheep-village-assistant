@@ -125,7 +125,7 @@ public sealed partial class ShellViewModel
         try { return (await workspace.Login.ResumeAsync(p, jar, ct)) with { Until = until }; }
         catch (ForumSessionExpired) { Store.ForgetSession(p.Id); return null; }
     }
-    Task<SignInResult> AuthenticateAsync(AccountProfile p, string? password, bool scheduled, CancellationToken ct)
+    Task<SignInResult> AuthenticateAsync(AccountProfile p, string? password, bool scheduled, CancellationToken ct, bool manual = false)
     {
         if (string.IsNullOrEmpty(password) || string.IsNullOrWhiteSpace(p.Username))
             throw new InvalidOperationException("请先填写账号与密码或使用浏览器登录");
@@ -139,7 +139,8 @@ public sealed partial class ShellViewModel
             if (!ct.IsCancellationRequested && p.RememberLogin && Accounts.Any(a => a.Profile.Id == p.Id &&
                 a.Profile.Username == p.Username && a.Profile.Method == p.Method)) Store.SaveSession(p, jar);
         }
-        return workspace.Login.PasswordAsync(p, password, Captcha, Pending, ct);
+        return manual ? workspace.Login.ManualPasswordAsync(p, password, Captcha, Pending, ct)
+                      : workspace.Login.PasswordAsync(p, password, Captcha, Pending, ct);
     }
     async Task EnsureLoginAsync(AccountProfile p, bool scheduled, string? temporary, CancellationToken ct)
     {
@@ -191,7 +192,18 @@ public sealed partial class ShellViewModel
             var source = Current.Profile;
             bool browser = mode == "browser";
             var input = source with { Username = LoginName, Method = Method, RememberLogin = Remember };
-            var saved = browser || ChangingLogin || !string.IsNullOrEmpty(Password) ? null : await RestoreAsync(input, ct);
+            SignInResult? saved = null;
+            bool reconnect = false;
+            if (!browser && !ChangingLogin && string.IsNullOrEmpty(Password))
+            {
+                try { saved = await RestoreAsync(input, ct); }
+                catch (GameLoginPending) when (workspace.Mobile)
+                {
+                    // Older Android builds saved forum-only sessions. No password was submitted by RestoreAsync.
+                    reconnect = true;
+                    Status = "旧会话未连接游戏，正在重新登录论坛…";
+                }
+            }
             string? secret = browser ? null : Password;
             if (!browser && string.IsNullOrEmpty(secret) && Remember && !ChangingLogin)
             {
@@ -199,13 +211,15 @@ public sealed partial class ShellViewModel
                 try { secret = Store.Restore(input); }
                 catch when (saved != null) { Log(source, "已恢复会话，无法读取旧密码"); }
             }
-            var result = saved ?? (browser ? await workspace.Login.BrowserAsync(source, ct) : await AuthenticateAsync(input, secret, false, ct));
+            if (reconnect && string.IsNullOrEmpty(secret))
+                throw new InvalidOperationException("旧会话未连接游戏，请填写密码或使用浏览器登录。");
+            var result = saved ?? (browser ? await workspace.Login.BrowserAsync(source, ct) : await AuthenticateAsync(input, secret, false, ct, manual: true));
             try
             {
                 var identity = await sessions.IdentifyAsync(result.Session, ct);
                 var (uid, name) = identity;
                 ct.ThrowIfCancellationRequested();
-                if (saved != null && source.ExpectedUid.Length > 0 && source.ExpectedUid != uid)
+                if ((saved != null || reconnect) && source.ExpectedUid.Length > 0 && source.ExpectedUid != uid)
                 {
                     Store.ForgetSession(source.Id); throw new SessionIdentityMismatch("恢复的 UID 不符，请重新登录");
                 }

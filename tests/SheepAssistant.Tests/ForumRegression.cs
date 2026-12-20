@@ -91,6 +91,34 @@ flashvars = { base_url: "https://tdsheep.tdsheepvillage.com/", session_name: "si
             await Reject(() => login.ResumeAsync(default));
             Check(mock.Paths.SequenceEqual(new[] {"/forum.php"}),"unverified browser session blocked");
         }
+        int submits = 0, reads = 0, entries = 0;
+        var page = new ForumBrowser((script, _) =>
+        {
+            if (script.Contains("toDataURL")) return Task.FromResult("\"AQID\"");
+            if (!script.Contains("requestSubmit")) return Task.FromResult("\"ok\"");
+            submits++;
+            Check(script.Contains(ForumBrowser.LoginPage) && script.Contains("url.origin !== location.origin") &&
+                script.Contains("\"field\":\"email\"") && !script.Contains("</script>"), "browser destination and quoted fields");
+            return Task.FromResult("true");
+        });
+        Check((await page.ReadChallengeAsync(default)).SequenceEqual(new byte[] { 1, 2, 3 }), "browser challenge from current page");
+        await page.SubmitAsync("mock@example.invalid", "mock\"</script>", "ABcd", LoginMethod.Email, true, default);
+        var sync = await ForumBrowser.WaitForGameAsync(async ct =>
+        {
+            var jar = new CookieContainer();
+            jar.Add(BrowserCookies.Forum, new Cookie("mock", "forum", "/"));
+            if (++reads == 3) jar.Add(GatewayConfig.Game, new Cookie("mock", "game", "/"));
+            using var mock = new Mock(game: jar.GetCookies(GatewayConfig.Game).Count == 0 ? guest : Game);
+            using var login = new ForumLogin(jar, mock);
+            try { return (await login.ResumeAsync(ct), jar); }
+            finally { Check(mock.Posts == 0, "browser reconnect never repeats form submission"); }
+        }, default, openGame: () => entries++);
+        using (sync.Session)
+            Check(submits == 1 && entries == 1 && reads == 3 && sync.Cookies.GetCookies(GatewayConfig.Game)["mock"]?.Value == "game",
+                "one browser entry and fresh snapshot after delayed game sync");
+        await Reject(() => ForumBrowser.WaitForGameAsync(_ => throw new ForumSessionExpired("expired"), default,
+            openGame: () => entries++), "expired");
+        Check(entries == 1, "expired forum never opens game");
     }
     sealed class Mock(string form = Form,bool loggedIn = true,bool disconnect = false,string game = Game,
         string user = "用户名", string field = "username", bool remember = false) : HttpMessageHandler

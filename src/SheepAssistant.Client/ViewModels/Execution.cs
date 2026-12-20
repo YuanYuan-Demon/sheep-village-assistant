@@ -183,7 +183,8 @@ public sealed partial class ShellViewModel
             var description = string.Join("\n", selected.Select(p => $"{p.Name} · {p.ExpectedUid}：" +
                 string.Join(" → ", p.Tasks.Where(t => t.Enabled).Select(t => t.RunTitle(TaskLabels.Name(t.Kind)) +
                     (t.Kind == TaskKind.MineExcavation && t.Options.RestartActiveMine ? "（取消重开）" : "")))));
-            if (!await ConfirmAsync("确认联网写入？可能消耗资源或放弃矿山进度。各账号并行，失败不重发。\n\n" + description)) return;
+            var background = workspace.Mobile ? "切到后台后任务会继续执行，可返回点「全部停止」。\n" : "";
+            if (!await ConfirmAsync("确认联网写入？可能消耗资源或放弃矿山进度。各账号并行，失败不重发。\n" + background + "\n" + description)) return;
         }
         Page = 3;
         await RunPlanAsync(plan, mode);
@@ -214,6 +215,7 @@ public sealed partial class ShellViewModel
             try
             {
                 Log(null, label + (demo ? " · 不连接服务器" : mode == "preview" ? " · 不发送游戏写请求" : ""));
+                if (!demo) AllowBackgroundRun();
                 await queue.RunAsync(plan, mode != "preview", demo, Log, Report, ct,
                     !scheduled || schedule.RestoreSavedAccounts ? (p, token) => EnsureLoginAsync(p, scheduled,
                         !scheduled && p.Id == temporary.Id ? temporary.Password : null, token) : null);

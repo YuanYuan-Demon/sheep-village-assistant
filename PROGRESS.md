@@ -27,7 +27,7 @@
 | 登录/凭据 | `Windows/EdgeLogin.cs` 链接原 PasswordLogin、BrowserConnection；`Android/MobileLogin.cs` 使用 Core HTTP 表单和手动 WebView；`Android/AndroidProtection.cs` 使用 Keystore AES-GCM，禁止明文降级，Android 沙箱不备份。 |
 | 任务编辑 | `ViewModels/Items.cs`、`ShellViewModel.cs`、`Views/QueueView.axaml`：抓苦工、敲间谍狼、访问好友奖励、矿山加速及白名单、挖掘矿山（取消重开须确认）。校验草稿、500 ms 延时保存、撤销、复制、总览、排序、右键与触屏操作。总览以按任务分组的摘要代替 WPF 可点击表格列，点任务进入编辑。 |
 | 队列与历史 | `ViewModels/Execution.cs` 链接原 QueueExecutionService，模拟与真实会话隔离。全队列、单任务和从此处运行，进度、停止、分账号日志、复制、v2 JSON 历史。界面列最近 200 条，Windows 可打开完整目录。 |
-| 定时与派工 | 定时用原 DailySchedule、磁盘计划及按天独占 claim；另存 `avalonia-schedule.json`，不会只凭旧版授权启动联网执行。`ViewModels/Dispatch.cs` 复用 Frontline、SingleDispatch、TowerDispatch，塔地图/列表同步，派工绑定会话，不持久化。手机后台不触发，退出前台会请求停止在途操作，已提交写入不撤回、不自动重发。 |
+| 定时与派工 | 定时用原 DailySchedule、磁盘计划及按天独占 claim；另存 `avalonia-schedule.json`，不会只凭旧版授权启动联网执行。`ViewModels/Dispatch.cs` 复用 Frontline、SingleDispatch、TowerDispatch，塔地图/列表同步，派工绑定会话，不持久化。Android `RunService` 仅在联网队列和已确认的派工步骤运行时启动，普通切屏不再取消队列；后台不触发新定时或下一轮派工。已提交写入不撤回、不自动重发。 |
 | 配置传输 | `ViewModels/Transfer.cs`：只导入/导出账号与任务，导入追加、不覆盖，重新生成 ID、默认关闭勾选与记住密码，拒绝重复 UID。配置含个人信息，严禁提交到 Git。定时去重只对本机有效。 |
 | 更新 | `Services/ReleaseChannel.cs`：仅识别匹配平台的正式资产，不接受 WPF 包。Windows 复用 ReleaseUpdate 的 SHA256、路径、解压及版本校验；Android 跳转官方发布页，由用户及系统完成安装。当前测试 APK 不作为正式更新资产。 |
 

@@ -30,6 +30,12 @@ public sealed partial class MainView : UserControl
             CancelDrag();
             if (model != null) model.Compact = e.NewSize.Width < 980;
             Body.Margin = e.NewSize.Height < 420 ? new Thickness(12, 4) : new Thickness(12);
+            // With the keyboard up in landscape, keep both the image and input above the fixed actions.
+            bool shortPrompt = e.NewSize.Height < 240;
+            DockPanel.SetDock(Captcha, shortPrompt ? Dock.Left : Dock.Top);
+            Captcha.Width = shortPrompt ? Math.Min(204, e.NewSize.Width * .43) : double.NaN;
+            Captcha.Height = shortPrompt ? 44 : 65;
+            Captcha.Margin = shortPrompt ? new Thickness(0, 0, 8, 0) : new Thickness(0, 0, 0, 6);
         };
         timer.Tick += async (_, _) => { if (model != null) await model.TickAsync(DateTime.Now); };
         AttachedToVisualTree += (_, _) =>
@@ -71,7 +77,11 @@ public sealed partial class MainView : UserControl
         {
             using var data = new MemoryStream(bytes);
             picture = Bitmap.DecodeToWidth(data, 360); Captcha.Source = picture;
-            Dispatcher.UIThread.Post(() => CodeField.Focus());
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (model is { Foreground: true, Prompting: true } && model.Image == bytes && top != null)
+                    CodeField.Focus();
+            }, DispatcherPriority.Loaded);
         }
         catch { model.ReplyCommand.Execute("cancel"); }
     }

@@ -17,6 +17,10 @@ public class LoginBackend
         return new(await forum.ResumeAsync(token), cookies);
     }
 
+    // Only the explicit login button may use the app-wide Android WebView cookie store.
+    public virtual Task<SignInResult> ManualPasswordAsync(AccountProfile account, string password, Challenge challenge,
+        Action<CookieContainer> pending, CancellationToken token) => PasswordAsync(account, password, challenge, pending, token);
+
     public virtual async Task<SignInResult> PasswordAsync(AccountProfile account, string password, Challenge challenge,
         Action<CookieContainer> pending, CancellationToken token)
     {
@@ -57,6 +61,8 @@ public sealed class Workspace : IDisposable
     public LoginBackend Login { get; }
     public IUpdates? Updates { get; init; }
     public bool Mobile { get; init; }
+    // Keeps a user-started operation alive until disposed. The host can request cancellation on timeout.
+    public Func<Action, IDisposable>? BeginBackgroundWork { get; init; }
     public Workspace(string folder, LoginBackend login, ISecretProtection? protection = null)
     {
         Root = folder;

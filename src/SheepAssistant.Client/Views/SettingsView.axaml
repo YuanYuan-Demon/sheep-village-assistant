@@ -7,7 +7,7 @@
       <CheckBox Content="启用每日联网执行" IsChecked="{Binding Daily}" />
       <TextBox PlaceholderText="本机时间 HH:mm" Text="{Binding At}" MaxLength="5" />
       <CheckBox IsChecked="{Binding RestoreSaved}"><TextBlock Text="允许恢复保存的账号（遇验证码跳过）" TextWrapping="Wrap" /></CheckBox>
-      <TextBlock Classes="note" Text="仅运行已保存并勾选的任务，需保持助手运行，手机需在前台。同一天在本机只尝试一次，超过 5 分钟不补跑。请勿在多端同时授权同一角色。" />
+      <TextBlock Classes="note" Text="仅运行已保存并勾选的任务。手机需在前台触发定时，启动后可切到后台继续执行。同一天在本机只尝试一次，超过 5 分钟不补跑。请勿在多端同时授权同一角色。" />
       <Button Content="保存定时设置" Command="{Binding SaveScheduleCommand}" Classes="primary" />
     </StackPanel></Border>
     <Border Classes="card"><StackPanel Spacing="8">

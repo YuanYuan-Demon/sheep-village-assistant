@@ -15,6 +15,7 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
     readonly SemaphoreSlim prompts = new(1);
     readonly CancellationTokenSource lifetime = new();
     CancellationTokenSource? running;
+    IDisposable? backgroundWork;
     TaskCompletionSource<string?>? answer;
     long? saveAt;
     bool loading, failed, disposed, queueRunning;
@@ -41,7 +42,20 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
     public bool HasImage => Image != null;
     public bool Windows => !workspace.Mobile;
     public bool CanUpdate => workspace.Updates != null;
-    public bool Foreground { get; set; } = true;
+    TaskCompletionSource? resume;
+    public bool Foreground
+    {
+        get => resume == null;
+        set
+        {
+            if (!value) resume ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
+            else if (resume is { } pending)
+            {
+                resume = null;
+                pending.TrySetResult();
+            }
+        }
+    }
     public static string[] Scopes { get; } = ["全部勾选账号", "仅选中任务", "从选中任务开始"];
     public ShellViewModel(Workspace workspace)
     {
@@ -223,6 +237,9 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         await prompts.WaitAsync(token);
         try
         {
+            // Don't measure or focus a new captcha against a suspended Android surface.
+            while (captcha != null && workspace.Mobile && resume is { } pending)
+                await pending.Task.WaitAsync(token);
             token.ThrowIfCancellationRequested();
             answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
             Code = ""; Question = text; Image = captcha; Prompting = true;
@@ -237,10 +254,25 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         else answer?.TrySetResult(value == "refresh" ? null : HasImage ? Code.Trim() : value);
     }
     [RelayCommand] void Stop() => running?.Cancel();
+    // Only after authorization, never for an idle timer or an interactive login.
+    void AllowBackgroundRun()
+    {
+        if (workspace.BeginBackgroundWork is not { } begin || running == null) return;
+        try
+        {
+            backgroundWork = begin(running.Cancel);
+            if (queueRunning) Status = "队列运行中 · 可切到后台继续执行";
+        }
+        catch
+        {
+            Status = "后台运行可能受限，建议保持应用在前台";
+            Log(null, Status);
+        }
+    }
     public void Suspend(bool finishing)
     {
         Foreground = false;
-        if (finishing || !choosingFile) Stop();
+        if (finishing || (!choosingFile && !queueRunning && backgroundWork == null)) Stop();
         if (!finishing) return;
         if (Prompting) Reply("cancel");
         dispatches.Clear(); Board = null; Password = "";
@@ -256,6 +288,7 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         catch (Exception ex) { NotifyError(ex); }
         finally
         {
+            backgroundWork?.Dispose(); backgroundWork = null;
             running = null; queueRunning = false; Busy = false; RefreshIdentity();
             if (Status == "正在处理…") Status = "就绪";
             if (disposed) Release();

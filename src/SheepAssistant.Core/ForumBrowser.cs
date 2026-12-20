@@ -1,0 +1,127 @@
+using System.Net;
+using System.Text.Json;
+
+namespace SheepAssistant.Core;
+
+// WebView2 and Android WebView both return the JSON-encoded result of the script.
+// Let Discuz run its own AJAX login and game sign-in scripts in the same page.
+public sealed class ForumBrowser(Func<string, CancellationToken, Task<string>> evaluate)
+{
+    public const string LoginPage = "https://www.tdsheepvillage.com/member.php?mod=logging&action=login";
+
+    async Task<string> WaitAsync(string script, string timeout, CancellationToken stop)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        limit.CancelAfter(TimeSpan.FromSeconds(25));
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(200, limit.Token);
+                var value = await evaluate(script, limit.Token);
+                if (JsonSerializer.Deserialize<string>(value) is { Length: > 0 } result) return result;
+            }
+        }
+        catch (OperationCanceledException) when (!stop.IsCancellationRequested) { throw new ReadFailure(timeout); }
+    }
+
+    public Task WaitForForumAsync(CancellationToken stop) => WaitAsync("""
+        document.readyState === 'complete' && document.querySelector('a[href*="action=logout"]') ? 'ok' : ''
+        """, "论坛会话尚未恢复，请稍后重试。", stop);
+
+    public async Task<byte[]> ReadChallengeAsync(CancellationToken stop)
+    {
+        // Display the exact image already loaded by the page. A second GET can change the code.
+        var image = await WaitAsync("""
+            (() => {
+              const f = document.forms.namedItem('login');
+              if (!f || document.readyState === 'loading') return '';
+              if (!f.querySelector('[id^="seccode_"]')) return 'none';
+              const img = f.querySelector('[id^="vseccode_"] img');
+              if (!img?.complete || !img.naturalWidth || img.naturalWidth > 1024 || img.naturalHeight > 512) return '';
+              const c = document.createElement('canvas');
+              c.width = img.naturalWidth; c.height = img.naturalHeight;
+              c.getContext('2d').drawImage(img, 0, 0);
+              return c.toDataURL('image/png').split(',')[1];
+            })()
+            """, "论坛登录表单加载超时，请刷新验证码或使用浏览器登录。", stop);
+        return image == "none" ? [] : Convert.FromBase64String(image);
+    }
+
+    public async Task SubmitAsync(string user, string password, string code, LoginMethod method, bool remember, CancellationToken stop)
+    {
+        stop.ThrowIfCancellationRequested();
+        // Check the document and destination in the same script as submission. Never log the script.
+        var values = JsonSerializer.Serialize(new { user = user.Trim(), password, code = code.Trim(), field = method.Field(), remember });
+        var sent = await evaluate($$"""
+            (() => {
+              if (location.href !== '{{LoginPage}}') return false;
+              const f = document.forms.namedItem('login');
+              if (!f || f.method !== 'post') return false;
+              const url = new URL(f.action);
+              const q = url.searchParams;
+              if (url.origin !== location.origin || url.username || url.password || url.pathname !== '/member.php'
+                  || q.get('mod') !== 'logging' || q.get('action') !== 'login' || q.get('loginsubmit') !== 'yes'
+                  || !/^\w{1,64}$/.test(q.get('loginhash')) || !f.elements.formhash?.value) return false;
+              const v = {{values}};
+              const field = f.elements.loginfield;
+              const type = v.field;
+              // Discuz simulateSelect may leave just the current option in the native select.
+              if (field instanceof HTMLSelectElement && ![...field.options].some(o => o.value === type))
+                field.add(new Option(type, type));
+              field.value = type;
+              if (f.elements.cookietime?.type === 'checkbox') f.elements.cookietime.checked = v.remember;
+              f.elements.username.value = v.user;
+              f.elements.password.value = v.password;
+              if (v.code) f.elements.seccodeverify.value = v.code;
+              f.requestSubmit();
+              return true;
+            })()
+            """, stop);
+        if (sent != "true") throw new InvalidDataException("论坛登录表单已变化，请使用浏览器登录。");
+
+        var result = await WaitAsync("""
+            (() => {
+              if (document.readyState === 'complete' && document.querySelector('a[href*="action=logout"]')) return 'ok';
+              const msg = document.querySelector('[id^="returnmessage_"], #messagetext, #fwin_dialog')?.innerText || '';
+              if (/验证码.{0,12}(错误|不正确|有误|过期)/.test(msg)) return 'code';
+              if (/登录失败|密码错误|密码不正确|安全提问|尝试次数过多/.test(msg)) return 'failed';
+              return '';
+            })()
+            """, "论坛未确认登录，请检查账号、密码和验证码。需要额外验证时请使用浏览器登录。", stop);
+        if (result != "ok") throw new InvalidDataException(result == "code" ? "验证码有误或已过期。请重新启动本次操作以获取新验证码。" : "论坛未接受登录，请检查账号密码或使用浏览器登录。");
+    }
+
+    // Only the forum status and game entry GETs are retried. No form or RPC submission.
+    public static async Task<(IGameSession Session, CookieContainer Cookies)> WaitForGameAsync(
+        Func<CancellationToken, Task<(IGameSession Session, CookieContainer Cookies)>> readSession,
+        CancellationToken stop, Action<string>? log = null, Action? openGame = null)
+    {
+        bool opened = false;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        limit.CancelAfter(TimeSpan.FromSeconds(38));
+        try
+        {
+            for (var attempt = 0; ; attempt++)
+            {
+                limit.Token.ThrowIfCancellationRequested();
+                try { return await readSession(limit.Token); }
+                catch (GameLoginPending) when (attempt < 2)
+                {
+                    limit.Token.ThrowIfCancellationRequested();
+                    if (!opened) { openGame?.Invoke(); opened = true; }
+                    log?.Invoke($"论坛已登录，等待游戏同步后重新核对（{attempt+1}/2）…");
+                }
+                catch (ReadFailure e) when (attempt < 2)
+                {
+                    log?.Invoke($"{e.Message}，正在重试连接（{attempt+1}/2）…");
+                }
+                await Task.Delay(attempt == 0 ? 1200 : 2800, limit.Token);
+            }
+        }
+        catch (OperationCanceledException) when (!stop.IsCancellationRequested)
+        {
+            throw new ReadFailure("连接游戏超时，请稍后重试。");
+        }
+    }
+}

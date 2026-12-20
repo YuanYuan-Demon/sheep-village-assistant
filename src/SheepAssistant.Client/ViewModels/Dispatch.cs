@@ -85,6 +85,7 @@ public sealed partial class ShellViewModel
                 int count = 0;
                 try
                 {
+                    AllowBackgroundRun();
                     await once.ExecuteAsync(board.Session, line => { count++; Log(p, line); }, ct);
                     Status = $"已确认 {count} 座，合计 {once.Total} 银币";
                 }
@@ -126,6 +127,7 @@ public sealed partial class ShellViewModel
         {
             if (p.ExpectedUid != work.Owner || !sessions.IsCurrent(p.Id, work.Owner, work.Session))
                 throw new InvalidOperationException("会话已变化，自动派工停止");
+            AllowBackgroundRun();
             var result = await work.Plan.StepAsync(work.Session, ct);
             ct.ThrowIfCancellationRequested();
             if (result.CheckAfter is { } wait) dispatches[p.Id] = work with { Due = DateTimeOffset.UtcNow + wait };

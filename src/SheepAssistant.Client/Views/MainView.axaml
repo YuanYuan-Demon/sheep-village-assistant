@@ -42,19 +42,19 @@
         <TextBlock Text="{Binding Current.Progress}" Grid.Column="1" Margin="6,0,0,0" MaxWidth="140" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Pine}" />
       </Grid>
     </Grid>
-    <Border Background="#880B2723" IsVisible="{Binding Prompting}" Padding="14">
-      <Border Classes="card" MaxWidth="480" VerticalAlignment="Center">
-        <Grid RowDefinitions="*,Auto" RowSpacing="12">
-          <ScrollViewer><StackPanel Spacing="10">
-            <TextBlock Classes="h2" Text="{Binding Question}" />
-            <Image Name="Captcha" IsVisible="{Binding HasImage}" Height="65" Stretch="Uniform" />
-            <TextBox Name="CodeField" IsVisible="{Binding HasImage}" Text="{Binding Code}" MaxLength="32" PlaceholderText="验证码" />
-          </StackPanel></ScrollViewer>
-          <WrapPanel Grid.Row="1" HorizontalAlignment="Right">
-            <Button Content="换一张" IsVisible="{Binding HasImage}" Command="{Binding ReplyCommand}" CommandParameter="refresh" />
-            <Button Content="取消" Command="{Binding ReplyCommand}" CommandParameter="cancel" />
-            <Button Content="确认" Classes="primary" Command="{Binding ReplyCommand}" CommandParameter="ok" />
-          </WrapPanel>
+    <Border Background="#880B2723" IsVisible="{Binding Prompting}" Padding="12,6">
+      <Border Classes="card" MaxWidth="480" Padding="12,10" VerticalAlignment="Center">
+        <Grid RowDefinitions="*,Auto,Auto">
+          <ScrollViewer><TextBlock Classes="h2" Text="{Binding Question}" /></ScrollViewer>
+          <DockPanel Grid.Row="1" IsVisible="{Binding HasImage}" Margin="0,6,0,0">
+            <Image Name="Captcha" DockPanel.Dock="Top" Height="65" Margin="0,0,0,6" Stretch="Uniform" />
+            <TextBox Name="CodeField" Text="{Binding Code}" MaxLength="32" PlaceholderText="验证码" />
+          </DockPanel>
+          <Grid Grid.Row="2" ColumnDefinitions="*,*,*" ColumnSpacing="6" Margin="0,8,0,0">
+            <Button Content="换一张" HorizontalAlignment="Stretch" IsVisible="{Binding HasImage}" Command="{Binding ReplyCommand}" CommandParameter="refresh" />
+            <Button Grid.Column="1" Content="取消" HorizontalAlignment="Stretch" Command="{Binding ReplyCommand}" CommandParameter="cancel" />
+            <Button Grid.Column="2" Content="确认" HorizontalAlignment="Stretch" Classes="primary" Command="{Binding ReplyCommand}" CommandParameter="ok" />
+          </Grid>
         </Grid>
       </Border>
     </Border>

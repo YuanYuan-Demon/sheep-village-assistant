@@ -1,6 +1,5 @@
 using System.IO;
 using System.Net;
-using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using SheepAssistant.Core;
 
@@ -10,7 +9,7 @@ namespace SheepAssistant.Desktop;
 // Keep this interactive login separate from the manual browser window.
 public sealed class PasswordLogin(IntPtr owner, string folder, Action<string>? log = null) : IDisposable
 {
-    const string LoginPage = "https://www.tdsheepvillage.com/member.php?mod=logging&action=login";
+    static ForumBrowser Page(CoreWebView2 web) => new((script, ct) => web.ExecuteScriptAsync(script).WaitAsync(ct));
     CoreWebView2Controller? controller;
     ForumLogin? direct;
     bool ready, posted;
@@ -61,9 +60,7 @@ public sealed class PasswordLogin(IntPtr owner, string folder, Action<string>? l
         foreach (Cookie cookie in saved.GetAllCookies())
             web.CookieManager.AddOrUpdateCookie(web.CookieManager.CreateCookieWithSystemNetCookie(cookie));
         web.Navigate(BrowserCookies.Forum.AbsoluteUri);
-        await WaitForPageAsync(web, """
-            document.readyState === 'complete' && document.querySelector('a[href*="action=logout"]') ? 'ok' : ''
-            """, "论坛会话尚未恢复，请稍后重试。", stop);
+        await Page(web).WaitForForumAsync(stop);
         ForumAuthenticated = true;
         return await ReconnectAsync(stop);
     }
@@ -79,40 +76,11 @@ public sealed class PasswordLogin(IntPtr owner, string folder, Action<string>? l
             ready = true;
             return bytes;
         }
-        web.Navigate(LoginPage);
-        // Display the exact image already loaded by the page. A second GET can change the code.
-        var image = await WaitForPageAsync(web, """
-            (() => {
-              const f = document.forms.namedItem('login');
-              if (!f || document.readyState === 'loading') return '';
-              if (!f.querySelector('[id^="seccode_"]')) return 'none';
-              const img = f.querySelector('[id^="vseccode_"] img');
-              if (!img?.complete || !img.naturalWidth || img.naturalWidth > 1024 || img.naturalHeight > 512) return '';
-              const c = document.createElement('canvas');
-              c.width = img.naturalWidth; c.height = img.naturalHeight;
-              c.getContext('2d').drawImage(img, 0, 0);
-              return c.toDataURL('image/png').split(',')[1];
-            })()
-            """, "论坛登录表单加载超时，请刷新验证码或使用浏览器登录。", stop);
-        NeedsCode = image != "none";
+        web.Navigate(ForumBrowser.LoginPage);
+        var image = await Page(web).ReadChallengeAsync(stop);
+        NeedsCode = image.Length != 0;
         ready = true;
-        return NeedsCode ? Convert.FromBase64String(image) : [];
-    }
-
-    static async Task<string> WaitForPageAsync(CoreWebView2 web, string script, string timeout, CancellationToken stop)
-    {
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(stop);
-        cts.CancelAfter(TimeSpan.FromSeconds(25));
-        try
-        {
-            while (true)
-            {
-                await Task.Delay(200, cts.Token);
-                var value = await web.ExecuteScriptAsync(script).WaitAsync(cts.Token);
-                if (JsonSerializer.Deserialize<string>(value) is { Length: > 0 } result) return result;
-            }
-        }
-        catch (OperationCanceledException) when (!stop.IsCancellationRequested) { throw new ReadFailure(timeout); }
+        return image;
     }
 
     public async Task<IGameSession> LoginAsync(string user, string password, string code, CancellationToken stop, LoginMethod method, bool remember)
@@ -122,47 +90,7 @@ public sealed class PasswordLogin(IntPtr owner, string folder, Action<string>? l
             throw new InvalidOperationException("请刷新验证码并填写登录信息");
         posted = true;
         if (direct != null) return await direct.LoginAsync(user, password, code, stop, method, remember);
-        var web = controller!.CoreWebView2;
-        // Check the current document and form destination inside the same script as submission.
-        // JSON serialization quotes all user input. Never log the script or page contents.
-        var values = JsonSerializer.Serialize(new { user = user.Trim(), password, code = code.Trim(), field = method.Field(), remember });
-        var sent = await web.ExecuteScriptAsync($$"""
-            (() => {
-              if (location.href !== '{{LoginPage}}') return false;
-              const f = document.forms.namedItem('login');
-              if (!f || f.method !== 'post') return false;
-              const url = new URL(f.action);
-              const q = url.searchParams;
-              if (url.origin !== location.origin || url.username || url.password || url.pathname !== '/member.php'
-                  || q.get('mod') !== 'logging' || q.get('action') !== 'login' || q.get('loginsubmit') !== 'yes'
-                  || !/^\w{1,64}$/.test(q.get('loginhash')) || !f.elements.formhash?.value) return false;
-              const v = {{values}};
-              const field = f.elements.loginfield;
-              const type = v.field;
-              // Discuz simulateSelect may leave just the current option in the native select.
-              if (field instanceof HTMLSelectElement && ![...field.options].some(o => o.value === type))
-                field.add(new Option(type, type));
-              field.value = type;
-              if (f.elements.cookietime?.type === 'checkbox') f.elements.cookietime.checked = v.remember;
-              f.elements.username.value = v.user;
-              f.elements.password.value = v.password;
-              if (v.code) f.elements.seccodeverify.value = v.code;
-              f.requestSubmit();
-              return true;
-            })()
-            """).WaitAsync(stop);
-        if (sent != "true") throw new InvalidDataException("论坛登录表单已变化，请使用浏览器登录。");
-
-        var result = await WaitForPageAsync(web, """
-            (() => {
-              if (document.readyState === 'complete' && document.querySelector('a[href*="action=logout"]')) return 'ok';
-              const msg = document.querySelector('[id^="returnmessage_"], #messagetext, #fwin_dialog')?.innerText || '';
-              if (/验证码.{0,12}(错误|不正确|有误|过期)/.test(msg)) return 'code';
-              if (/登录失败|密码错误|密码不正确|安全提问|尝试次数过多/.test(msg)) return 'failed';
-              return '';
-            })()
-            """, "论坛未确认登录，请检查账号、密码和验证码。需要额外验证时请使用浏览器登录。", stop);
-        if (result != "ok") throw new InvalidDataException(result == "code" ? "验证码有误或已过期。请重新启动本次操作以获取新验证码。" : "论坛未接受登录，请检查账号密码或使用浏览器登录。");
+        await Page(controller!.CoreWebView2).SubmitAsync(user, password, code, method, remember, stop);
 
         ForumAuthenticated = true;
         NeedsCode = false;

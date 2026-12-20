@@ -20,12 +20,28 @@ static class Program
         public readonly List<DemoSession> Sessions = [];
         public string Uid = "101";
         public bool Captcha;
+        public byte[] CaptchaBytes = [1, 2, 3];
+        public bool ForumOnly;
+        public int ManualAttempts;
+        public TaskCompletionSource? LoginStarted;
+        public Task? WaitForLogin;
         public override Task<SignInResult> ResumeAsync(AccountProfile account, CookieContainer cookies, CancellationToken token)
-            => throw new ForumSessionExpired("fake");
+        {
+            if (ForumOnly) throw new GameLoginPending("forum only");
+            throw new ForumSessionExpired("fake");
+        }
+        public override Task<SignInResult> ManualPasswordAsync(AccountProfile account, string password, Challenge challenge,
+            Action<CookieContainer> pending, CancellationToken token)
+        {
+            ManualAttempts++;
+            return base.ManualPasswordAsync(account, password, challenge, pending, token);
+        }
         public override async Task<SignInResult> PasswordAsync(AccountProfile account, string password, Challenge challenge,
             Action<CookieContainer> pending, CancellationToken token)
         {
-            if (Captcha) await challenge([1, 2, 3], token);
+            LoginStarted?.TrySetResult();
+            if (WaitForLogin != null) await WaitForLogin.WaitAsync(token);
+            if (Captcha) await challenge(CaptchaBytes, token);
             token.ThrowIfCancellationRequested();
             var session = new DemoSession(Uid, loginRewardAvailable: true);
             Sessions.Add(session);
@@ -57,6 +73,7 @@ static class Program
                 return;
             }
             Checks(root).GetAwaiter().GetResult();
+            BackgroundRuns(root).GetAwaiter().GetResult();
             Layout(Path.Combine(root, "layout"));
             Console.WriteLine($"PASS {passed} client checks (isolated, no real network)");
         }
@@ -103,6 +120,24 @@ static class Program
             Check(reopened.RestoreSession(p, out var expiry)?.GetCookies(BrowserCookies.Forum).Count == 1 && expiry == until,
                 "v2 session restore does not extend expiry");
             store.Forget(p.Id);
+
+            var phone = new FakeLogin { ForumOnly = true };
+            var mobile = new Workspace(Path.Combine(root, "mobile"), phone) { Mobile = true };
+            var profile = new AccountProfile { Username = "fixture" };
+            mobile.Store.Save([profile]);
+            mobile.Store.SaveSession(profile, jar);
+            using var model = new ShellViewModel(mobile);
+            await model.LoginCommand.ExecuteAsync("password");
+            Check(phone.ManualAttempts == 0 && model.Status.Contains("浏览器登录"), "forum-only restore without password offers browser login");
+            mobile.Store.Remember(profile, "test-only");
+            await model.LoginCommand.ExecuteAsync("password");
+            Check(phone.ManualAttempts == 1 && model.Current.Profile.ExpectedUid == "101" && phone.Sessions.Count == 1,
+                "forum-only Android session recovers with one manual password login");
+            phone.Uid = "202";
+            mobile.Store.SaveSession(model.Current.Profile, jar);
+            await model.LoginCommand.ExecuteAsync("password");
+            Check(phone.ManualAttempts == 2 && model.Accounts.Count == 1 && model.Current.Profile.ExpectedUid == "101" &&
+                phone.Sessions.Last().Calls.SequenceEqual(["user.get"]), "reconnect rejects a changed UID before reward or rebinding");
         }
         File.WriteAllText(Path.Combine(root, "profiles.json"), """[{"Name":"旧配置","Tasks":[{"Kind":0,"Options":{"Strategy":2,"Price":0,"Budget":250}}]}]""");
         var old = store.Load().Single();
@@ -140,6 +175,7 @@ static class Program
         vm.Password = "never-serialize-me";
         await vm.RunCommand.ExecuteAsync("preview");
         Check(vm.Status == "联网预览 · 成功" && login.Sessions.Single().Calls.All(x => x is "user.get" or "user.get_camp" or "sys.get_config" or "user.get_slaves" or "user.get_friends"), "fake preview issues only read RPCs");
+        Check(login.ManualAttempts == 0, "queue does not use interactive WebView");
         await vm.QueryCommand.ExecuteAsync(null);
         Check(vm.Board?.Towers.Single().Tower.Place == "1_2", "frontline loads through verified fake session");
         vm.Board!.Towers[0].Selected = true; vm.Board.Target = "4";
@@ -191,6 +227,64 @@ static class Program
         string path = Path.Combine(bad.Root, "profiles.json"); File.WriteAllText(path, "[broken");
         using (var broken = new ShellViewModel(bad)) Check(!broken.CanEdit && !broken.Flush(), "malformed profile fail-closed");
         Check(File.ReadAllText(path) == "[broken", "broken file unchanged");
+    }
+    sealed class TestRun(Action release) : IDisposable
+    {
+        public void Dispose() => release();
+    }
+    static async Task BackgroundRuns(string root)
+    {
+        foreach (var scenario in new[] { "execute", "preview", "stop", "finish", "timeout", "unavailable" })
+        {
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var login = new FakeLogin { LoginStarted = started, WaitForLogin = gate.Task };
+            int starts = 0, releases = 0;
+            Action? timeout = null;
+            var workspace = new Workspace(Path.Combine(root, scenario), login)
+            {
+                Mobile = true,
+                BeginBackgroundWork = stop =>
+                {
+                    if (scenario == "unavailable") throw new InvalidOperationException();
+                    starts++; timeout = stop;
+                    return new TestRun(() => releases++);
+                }
+            };
+            workspace.Store.Save([new AccountProfile { Username = "fixture", ExpectedUid = "101", RememberLogin = false }]);
+            using var vm = new ShellViewModel(workspace) { Password = "test-only" };
+            bool preview = scenario == "preview";
+            var run = vm.RunCommand.ExecuteAsync(preview ? "preview" : "execute");
+            if (!preview)
+            {
+                Check(starts == 0 && vm.Prompting && !started.Task.IsCompleted, "no background work before confirmation");
+                vm.ReplyCommand.Execute("ok");
+            }
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            if (scenario == "unavailable")
+                Check(vm.Status.Contains("后台运行可能受限"), "service failure explained");
+            vm.Suspend(false);
+            if (scenario != "unavailable")
+            {
+                vm.Foreground = true;
+                vm.Suspend(false);
+                Check(vm.Busy && !vm.Foreground && starts == 1 && releases == 0, "HOME and resume keep one run: " + scenario);
+            }
+            switch (scenario)
+            {
+                case "execute" or "preview" or "unavailable": gate.SetResult(); break;
+                case "stop": vm.StopCommand.Execute(null); break;
+                case "finish": vm.Suspend(true); break;
+                case "timeout": timeout!(); break;
+            }
+            await run.WaitAsync(TimeSpan.FromSeconds(5));
+            var label = preview ? "联网预览" : "联网执行";
+            bool stopped = scenario is "stop" or "finish" or "timeout";
+            Check(vm.CanEdit && releases == starts && Directory.GetFiles(workspace.Store.HistoryFolder).Length == 1 &&
+                (stopped ? vm.Status == label + " · 停止" && login.Sessions.Count == 0 :
+                    vm.Status == label + " · 成功" && login.Sessions.Single().Calls.Count(x => x == "user.everyday_gift") == (preview ? 0 : 1)),
+                "background result and cleanup: " + scenario);
+        }
     }
     static void CheckQueueButtons(MainView root, int width)
     {
@@ -346,6 +440,49 @@ static class Program
         Drag(vm.Accounts, false);
         Check(vm.Current == current && vm.Flush(), "account drag preserves selected account");
     }
+    static void CheckBackgroundCaptcha(Window window, string folder)
+    {
+        using var image = Avalonia.Platform.AssetLoader.Open(new Uri("avares://SheepAssistant.Client/Assets/SheepAssistant.png"));
+        using var data = new MemoryStream(); image.CopyTo(data);
+        var login = new FakeLogin { Captcha = true, CaptchaBytes = data.ToArray(), LoginStarted = new() };
+        var mobile = new Workspace(folder, login) { Mobile = true };
+        mobile.Store.Save([new AccountProfile { Username = "fixture", ExpectedUid = "101", RememberLogin = false }]);
+        using var vm = new ShellViewModel(mobile) { Password = "test-only" };
+        var root = new MainView { DataContext = vm };
+        window.Content = root; window.Width = 360; window.Height = 640;
+        void Render()
+        {
+            Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
+            using var frame = window.CaptureRenderedFrame();
+        }
+        Render();
+        var run = vm.RunCommand.ExecuteAsync("preview");
+        vm.Suspend(false); Render();
+        Check(login.LoginStarted.Task.IsCompleted && vm.Busy && !vm.Prompting && !vm.HasImage,
+            "mobile challenge waits without laying out the prompt in background");
+        vm.Foreground = true; Render();
+        var field = root.FindControl<TextBox>("CodeField")!;
+        var captcha = root.FindControl<Image>("Captcha")!;
+        Check(vm.Prompting && captcha.Source != null && field.IsEffectivelyVisible, "pending captcha opens on resume");
+        field.Text = "demo";
+        Point Center(Control c) => c.TranslatePoint(new(c.Bounds.Width / 2, c.Bounds.Height / 2), window)!.Value;
+        Button Action(string text) => root.GetVisualDescendants().OfType<Button>().Single(b => b.IsEffectivelyVisible && b.Content as string == text);
+        foreach (var (width, height) in new[] { (360, 450), (320, 240), (640, 160), (360, 640) })
+        {
+            window.Width = width; window.Height = height; Render();
+            var actions = new[] { Action("换一张"), Action("取消"), Action("确认") };
+            bool Tappable(Control c) => window.InputHitTest(Center(c)) is Visual hit && (hit == c || hit.GetVisualAncestors().Contains(c));
+            Check(actions.All(b => Tappable(b) && b.Bounds.Height >= 44 && Center(b).Y + b.Bounds.Height / 2 <= height) &&
+                Tappable(field) && Center(captcha).Y >= captcha.Bounds.Height / 2 && Center(field).Y < Center(actions[0]).Y,
+                $"{width}x{height} captcha input and all three actions accessible");
+        }
+        vm.Suspend(false); vm.Foreground = true; Render();
+        Check(vm.Code == "demo" && vm.Prompting, "second HOME preserves input");
+        var confirm = Center(Action("确认"));
+        using var touch = window.TouchBegin(confirm); window.TouchEnd(touch, confirm); Render();
+        Check(run.IsCompletedSuccessfully && vm.Status == "联网预览 · 成功" && !vm.Prompting && login.Sessions.Count == 1,
+            "tapping confirm continues the waiting queue once");
+    }
     static void Layout(string folder)
     {
         App.OpenWorkspace = () => new Workspace(folder, new FakeLogin());
@@ -382,6 +519,7 @@ static class Program
         CheckShortQueue(window, root, vm);
         Check(vm.Flush() && vm.Current.Tasks.Count == 3 && vm.Current.Tasks.All(t => t.Spec.Options.MaxHires == 3), "switching widths and tabs retains drafts");
         CheckTouchDrag(window, root, vm);
+        CheckBackgroundCaptcha(window, Path.Combine(folder, "challenge"));
         window.Close();
     }
 }

@@ -15,7 +15,14 @@ public class MobileApplication(nint handle, JniHandleOwnership ownership) : Aval
     public override void OnCreate()
     {
         App.OpenWorkspace = () => new Workspace(Path.Combine(NoBackupFilesDir!.AbsolutePath, "v2"),
-            new MobileLogin(), new AndroidProtection()) { Mobile = true, Updates = new MobileUpdates() };
+            new MobileLogin(), new AndroidProtection())
+        {
+            Mobile = true, Updates = new MobileUpdates(), BeginBackgroundWork = cancel =>
+            {
+                MainActivity.Active?.OfferNotifications();
+                return RunService.Begin(cancel);
+            }
+        };
         base.OnCreate();
     }
 }
@@ -28,6 +35,16 @@ public sealed class MainActivity : AvaloniaMainActivity
 {
     internal static MainActivity? Active { get; private set; }
     static ShellViewModel? Model => (Avalonia.Application.Current as App)?.Shell;
+    internal void OfferNotifications()
+    {
+        if (!OperatingSystem.IsAndroidVersionAtLeast(33) || IsFinishing ||
+            CheckSelfPermission(global::Android.Manifest.Permission.PostNotifications) == Permission.Granted) return;
+        var preferences = GetPreferences(global::Android.Content.FileCreationMode.Private)!;
+        if (preferences.GetBoolean("asked-notifications", false)) return;
+        preferences.Edit()!.PutBoolean("asked-notifications", true)!.Apply();
+        // A denial hides the notification in the drawer but does not forbid a foreground service.
+        RequestPermissions([global::Android.Manifest.Permission.PostNotifications], 101);
+    }
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         Active = this;
@@ -44,12 +61,12 @@ public sealed class MainActivity : AvaloniaMainActivity
     }
     protected override void OnPause()
     {
-        if (Model is { } vm) { vm.Foreground = false; if (vm.CanEdit) vm.Flush(); }
+        if (Active == this && Model is { } vm) { vm.Foreground = false; if (vm.CanEdit) vm.Flush(); }
         base.OnPause();
     }
     protected override void OnStop()
     {
-        Model?.Suspend(IsFinishing);
+        if (Active == this) Model?.Suspend(IsFinishing);
         base.OnStop();
     }
     protected override void OnDestroy()
