@@ -5,7 +5,7 @@ RequestExecutionLevel user
 !include "x64.nsh"
 !define APP "羊村助手"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SheepAssistantAvalonia"
-!define MUI_ICON "..\src\SheepAssistant.Desktop\Assets\SheepAssistant.ico"
+!define MUI_ICON "..\src\SheepAssistant.Client\Assets\SheepAssistant.ico"
 !define MUI_UNICON "${MUI_ICON}"
 Name "${APP} ${VERSION} (x64)"
 OutFile "${OUTPUT}"

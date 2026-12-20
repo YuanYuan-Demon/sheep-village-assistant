@@ -3,7 +3,7 @@ using System.Net;
 using Microsoft.Web.WebView2.Core;
 using SheepAssistant.Core;
 
-namespace SheepAssistant.Desktop;
+namespace SheepAssistant.Windows;
 
 // The forum completes game sign-in in the browser after its AJAX form returns.
 // Keep this interactive login separate from the manual browser window.

@@ -2,7 +2,7 @@ using System.Net;
 using Microsoft.Web.WebView2.Core;
 using SheepAssistant.Core;
 
-namespace SheepAssistant.Desktop;
+namespace SheepAssistant.Windows;
 
 internal static class BrowserConnection
 {
@@ -24,8 +24,4 @@ internal static class BrowserConnection
             web.Navigate(GatewayConfig.Game.AbsoluteUri);
         });
     }
-
-    internal static Task<(IGameSession Session, CookieContainer Cookies)> WaitForGameAsync(
-        Func<CancellationToken, Task<(IGameSession Session, CookieContainer Cookies)>> readSession,
-        CancellationToken stop, Action<string>? log) => ForumBrowser.WaitForGameAsync(readSession, stop, log);
 }

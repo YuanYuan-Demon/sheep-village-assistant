@@ -9,7 +9,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using SheepAssistant.Client;
 using SheepAssistant.Core;
-using SheepAssistant.Desktop;
+using SheepAssistant.Windows;
 
 namespace SheepAssistant.Client.Tests;
 
@@ -105,6 +105,15 @@ static class Program
         static JsonElement Release(string name) => JsonSerializer.SerializeToElement(new { draft = false, prerelease = false, tag_name = "v1.0.1", assets = new[] { new { name } } });
         Check(channel.Parse(Release("SheepAssistant-win-x64.zip"), new(1, 0, 0)) == null &&
               channel.Parse(Release("SheepAssistant-Android.apk"), new(1, 0, 0)) == new Version(1, 0, 1), "update channel rejects WPF-only release");
+        Check(channel.Parse(Release("SheepAssistant-Android.apk"), new(1, 0, 1, 0)) == null, "same version is not an update");
+        Check(ReleaseUpdate.SafeEntryPath(root, "bin/SheepAssistant.exe") == Path.Combine(root, "bin", "SheepAssistant.exe"),
+            "valid update path");
+        try
+        {
+            ReleaseUpdate.SafeEntryPath(root, "../outside.exe");
+            throw new Exception("update path escaped staging directory");
+        }
+        catch (InvalidDataException) { Check(true, "update path traversal blocked"); }
         var login = new FakeLogin();
         var workspace = new Workspace(root, login);
         var store = workspace.Store;
@@ -455,15 +464,22 @@ static class Program
             Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
             using var frame = window.CaptureRenderedFrame();
         }
+        // Resume and reply can post their continuations after the first headless frame.
+        bool RenderUntil(Func<bool> ready) => SpinWait.SpinUntil(() =>
+        {
+            Render();
+            return ready();
+        }, TimeSpan.FromSeconds(5));
         Render();
         var run = vm.RunCommand.ExecuteAsync("preview");
         vm.Suspend(false); Render();
         Check(login.LoginStarted.Task.IsCompleted && vm.Busy && !vm.Prompting && !vm.HasImage,
             "mobile challenge waits without laying out the prompt in background");
-        vm.Foreground = true; Render();
+        vm.Foreground = true;
         var field = root.FindControl<TextBox>("CodeField")!;
         var captcha = root.FindControl<Image>("Captcha")!;
-        Check(vm.Prompting && captcha.Source != null && field.IsEffectivelyVisible, "pending captcha opens on resume");
+        Check(RenderUntil(() => vm.Prompting && captcha.Source != null && field.IsEffectivelyVisible),
+            "pending captcha opens on resume");
         field.Text = "demo";
         Point Center(Control c) => c.TranslatePoint(new(c.Bounds.Width / 2, c.Bounds.Height / 2), window)!.Value;
         Button Action(string text) => root.GetVisualDescendants().OfType<Button>().Single(b => b.IsEffectivelyVisible && b.Content as string == text);
@@ -479,8 +495,9 @@ static class Program
         vm.Suspend(false); vm.Foreground = true; Render();
         Check(vm.Code == "demo" && vm.Prompting, "second HOME preserves input");
         var confirm = Center(Action("确认"));
-        using var touch = window.TouchBegin(confirm); window.TouchEnd(touch, confirm); Render();
-        Check(run.IsCompletedSuccessfully && vm.Status == "联网预览 · 成功" && !vm.Prompting && login.Sessions.Count == 1,
+        using var touch = window.TouchBegin(confirm); window.TouchEnd(touch, confirm);
+        Check(RenderUntil(() => run.IsCompleted) && run.IsCompletedSuccessfully &&
+            vm.Status == "联网预览 · 成功" && !vm.Prompting && login.Sessions.Count == 1,
             "tapping confirm continues the waiting queue once");
     }
     static void Layout(string folder)

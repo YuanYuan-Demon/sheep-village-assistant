@@ -24,7 +24,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../SheepAssistant.Client/SheepAssistant.Client.csproj" />
-    <AndroidResource Include="../SheepAssistant.Desktop/Assets/SheepAssistant.png" Link="Resources/drawable/sheep.png" />
+    <AndroidResource Include="../SheepAssistant.Client/Assets/SheepAssistant.png" Link="Resources/drawable/sheep.png" />
     <PackageReference Include="Avalonia.Android" Version="12.2.2" />
   </ItemGroup>
 </Project>

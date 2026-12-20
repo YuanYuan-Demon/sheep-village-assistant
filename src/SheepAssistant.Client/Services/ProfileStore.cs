@@ -3,9 +3,9 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
 using SheepAssistant.Core;
-namespace SheepAssistant.Desktop;
+namespace SheepAssistant.Client;
 
-// The WPF fallback continues to use DPAPI. Mobile hosts supply an OS key store;
+// Windows uses DPAPI. Mobile hosts supply an OS key store;
 // there is deliberately no plaintext fallback.
 public interface ISecretProtection
 {

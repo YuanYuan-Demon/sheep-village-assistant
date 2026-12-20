@@ -1,0 +1,49 @@
+name: Build Avalonia Windows and Android
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Select .NET 10 and install its Android workload
+        run: |
+          dotnet new globaljson --sdk-version 10.0.100 --roll-forward latestFeature
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet workload install android
+      - name: Install Android SDK packages
+        shell: pwsh
+        run: |
+          & "$env:ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat" 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Test, publish and verify Windows ZIP and Android test APK
+        shell: pwsh
+        run: ./scripts/Publish-Dual.ps1
+      - name: Upload Windows x64 portable ZIP
+        uses: actions/upload-artifact@v6
+        with:
+          name: SheepAssistant-Avalonia-win-x64
+          path: publish/SheepAssistant-Avalonia-win-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+      - name: Upload Android test APK
+        uses: actions/upload-artifact@v6
+        with:
+          name: SheepAssistant-Android-test
+          path: publish/SheepAssistant-Android-test.apk
+          if-no-files-found: error
+          compression-level: 0

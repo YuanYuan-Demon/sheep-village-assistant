@@ -2,39 +2,16 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Net.Http;
-using System.Reflection;
 using System.Security.Cryptography;
-using System.Text.Json;
 using System.Text.RegularExpressions;
-namespace SheepAssistant.Desktop;
+namespace SheepAssistant.Windows;
 
 public sealed record ReleaseInfo(Version Version, Uri Zip, Uri Hash);
 public static class ReleaseUpdate
 {
-    const string Repo = "YuanYuan-Demon/sheep-village-assistant";
     const long MaxZip = 250L * 1024 * 1024, MaxExtract = 600L * 1024 * 1024;
     public static Version Current => typeof(ReleaseUpdate).Assembly.GetName().Version ?? new(1,0,0);
     static HttpClient Client() { var c = new HttpClient { Timeout = TimeSpan.FromMinutes(3) }; c.DefaultRequestHeaders.UserAgent.ParseAdd("SheepAssistant/1.0"); return c; }
-    public static async Task<ReleaseInfo?> CheckAsync(CancellationToken ct)
-    {
-        using var c = Client();
-        using var response = await c.GetAsync("https://api.github.com/repos/" + Repo + "/releases/latest", ct);
-        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
-        response.EnsureSuccessStatusCode();
-        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct)); var r = doc.RootElement;
-        var tag = r.GetProperty("tag_name").GetString() ?? "";
-        if (r.GetProperty("draft").GetBoolean() || r.GetProperty("prerelease").GetBoolean() || !Regex.IsMatch(tag, @"^v\d+\.\d+\.\d+$") || !Version.TryParse(tag[1..], out var v)) return null;
-        if (!IsNewer(v,Current)) return null;
-        Uri Asset(string name)
-        {
-            var asset = r.GetProperty("assets").EnumerateArray().Single(a => a.GetProperty("name").GetString() == name);
-            var uri = new Uri(asset.GetProperty("browser_download_url").GetString()!);
-            if (uri.AbsoluteUri != $"https://github.com/{Repo}/releases/download/{tag}/{name}") throw new InvalidDataException("发布资源地址异常");
-            return uri;
-        }
-        return new(v, Asset("SheepAssistant-win-x64.zip"), Asset("SheepAssistant-win-x64.sha256"));
-    }
-    public static bool IsNewer(Version candidate,Version current) => new Version(candidate.Major,candidate.Minor,Math.Max(0,candidate.Build),0) > new Version(current.Major,current.Minor,Math.Max(0,current.Build),0);
     public static string SafeEntryPath(string root,string entry)
     {
         var prefix = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
@@ -71,7 +48,7 @@ public static class ReleaseUpdate
         }
         finally { File.Delete(zip); if (!success && Directory.Exists(staging)) Directory.Delete(staging,true); }
     }
-    // Also used in CI with the actual published ZIP, without launching it.
+    // CI verifies the same ZIP before launching the extracted application offline.
     public static async Task<string> VerifyAndExtractAsync(string zip,string expected,string staging,Version target,CancellationToken ct)
     {
         if (!Regex.IsMatch(expected,@"^[0-9a-fA-F]{64}$") || new FileInfo(zip).Length > MaxZip) throw new InvalidDataException("更新包校验参数无效");
@@ -97,8 +74,7 @@ public static class ReleaseUpdate
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!); entry.ExtractToFile(path,false);
             }
         }
-        var exe = Path.Combine(staging, "羊村助手.exe");
-        if (!File.Exists(exe)) exe = Path.Combine(staging, "SheepAssistant.exe");
+        var exe = Path.Combine(staging, "SheepAssistant.exe");
         if (!File.Exists(exe) || !File.Exists(Path.ChangeExtension(exe, ".dll")) || !File.Exists(Path.ChangeExtension(exe, ".runtimeconfig.json")))
             throw new InvalidDataException("更新包缺少程序或运行配置");
         var version = FileVersionInfo.GetVersionInfo(exe);

@@ -4,7 +4,7 @@ param(
     [string]$AndroidSdk = $env:ANDROID_HOME,
     [string]$JavaSdk = $env:JAVA_HOME,
     [string]$DotNet = 'dotnet',
-    [string]$OutputDirectory
+    [string]$OutputDirectory = 'publish'
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -20,22 +20,14 @@ function Run([string]$Program, [string[]]$Parameters) {
     & $Program @Parameters
     if ($LASTEXITCODE -ne 0) { throw "$Program failed: $LASTEXITCODE" }
 }
-function Digest([string]$file) {
-    $hash = (Get-FileHash $file -Algorithm SHA256).Hash
-    [IO.File]::WriteAllText([IO.Path]::ChangeExtension($file, '.sha256'), $hash)
-    Write-Host "$hash  $file"
-}
+# Publish into an isolated staging directory, never into a previous build.
+$stage = Join-Path ([IO.Path]::GetTempPath()) ("sheep-dual-" + [Guid]::NewGuid().ToString('N'))
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
-    $out = if ($OutputDirectory) {
-        # A separate, fresh staging directory keeps old local builds out of release packages.
-        (New-Item -ItemType Directory -Path $OutputDirectory).FullName
-    } else { Join-Path $PWD 'publish/Dual' }
-    $windows = Join-Path $out 'Windows'
-    $android = Join-Path $out 'Android'
-    $zip = Join-Path $out 'SheepAssistant-Avalonia-win-x64.zip'
-    $apk = Join-Path $out 'SheepAssistant-Android-test.apk'
-    foreach ($suite in 'SheepAssistant.Tests', 'SheepAssistant.Desktop.Tests', 'SheepAssistant.Client.Tests') {
+    $windows = Join-Path $stage 'Windows'
+    $android = Join-Path $stage 'Android'
+    $zip = Join-Path $stage 'SheepAssistant-Avalonia-win-x64.zip'
+    foreach ($suite in 'SheepAssistant.Tests', 'SheepAssistant.Client.Tests') {
         Run $DotNet @('run', '--project', "tests/$suite", '-c', 'Release')
     }
     # Build sequentially: both entrypoints write the same Client intermediate files.
@@ -44,8 +36,7 @@ try {
     if (!$smoke.WaitForExit(45000) -or $smoke.ExitCode -ne 0) { throw 'EXE offline smoke failed.' }
     Write-Host 'Windows offline smoke passed.'
     # The archive has no outer folder. Omit native debug symbols (over 100 MB).
-    $temporary = "$zip.$([Guid]::NewGuid().ToString('N')).tmp"
-    $archive = [IO.Compression.ZipFile]::Open($temporary, [IO.Compression.ZipArchiveMode]::Create)
+    $archive = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Create)
     try {
         foreach ($file in Get-ChildItem -LiteralPath $windows -Recurse -File) {
             if ($file.Extension -in '.pdb', '.xml') { continue }
@@ -53,9 +44,7 @@ try {
             [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $entry)
         }
     } finally { $archive.Dispose() }
-    Run $DotNet @('run', '--no-build', '--project', 'tests/SheepAssistant.Client.Tests', '-c', 'Release', '--', '--verify-zip', $temporary)
-    [IO.File]::Move($temporary, $zip, $true)
-    Digest $zip
+    Run $DotNet @('run', '--no-build', '--project', 'tests/SheepAssistant.Client.Tests', '-c', 'Release', '--', '--verify-zip', $zip)
     Run $DotNet @('publish', 'src/SheepAssistant.Android', '-c', 'Release', "-p:AndroidSdkDirectory=$AndroidSdk", "-p:JavaSdkDirectory=$JavaSdk", '-o', $android)
     $signed = Join-Path $android 'com.sheepassistant.mobile-Signed.apk'
     Run "$JavaSdk/bin/java.exe" @('-jar', "$tools/lib/apksigner.jar", 'verify', '--verbose', '--print-certs', $signed)
@@ -64,7 +53,13 @@ try {
     foreach ($marker in @("package: name='com.sheepassistant.mobile'", "targetSdkVersion:'36'", 'launchable-activity:', "'arm64-v8a'", "'x86_64'")) {
         if (!$manifest.Contains($marker)) { throw "APK missing $marker" }
     }
-    Copy-Item -LiteralPath $signed -Destination $apk -Force
-    Digest $apk
     Write-Host 'APK package checks passed. Local test certificate only; not for public distribution.'
-} finally { Pop-Location }
+    # Only replace the two deliverables after both packages pass verification.
+    $out = (New-Item -ItemType Directory -Path $OutputDirectory -Force).FullName
+    Copy-Item -LiteralPath $zip -Destination $out -Force
+    Copy-Item -LiteralPath $signed -Destination (Join-Path $out 'SheepAssistant-Android-test.apk') -Force
+    Write-Host "Windows ZIP and Android test APK saved to $out"
+} finally {
+    Pop-Location
+    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+}

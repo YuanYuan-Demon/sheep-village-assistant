@@ -9,7 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/SheepAssistant.Client/SheepAssistant.Client.csproj" />
-    <Compile Include="../../src/SheepAssistant.Desktop/ReleaseUpdate.cs" Link="ReleaseUpdate.cs" />
+    <Compile Include="../../src/SheepAssistant.Windows/ReleaseUpdate.cs" Link="ReleaseUpdate.cs" />
     <PackageReference Include="Avalonia.Headless" Version="12.2.2" />
     <PackageReference Include="Avalonia.Skia" Version="12.2.2" />
   </ItemGroup>

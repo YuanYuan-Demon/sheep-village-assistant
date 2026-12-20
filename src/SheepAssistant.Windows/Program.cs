@@ -4,7 +4,6 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
 using SheepAssistant.Client;
-using SheepAssistant.Desktop;
 
 namespace SheepAssistant.Windows;
 

@@ -5,13 +5,12 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>SheepAssistant</AssemblyName>
-    <ApplicationIcon>../SheepAssistant.Desktop/Assets/SheepAssistant.ico</ApplicationIcon>
+    <ApplicationIcon>../SheepAssistant.Client/Assets/SheepAssistant.ico</ApplicationIcon>
     <Product>羊村助手 · Avalonia</Product>
     <Version>1.0.6</Version>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../SheepAssistant.Client/SheepAssistant.Client.csproj" />
-    <Compile Include="../SheepAssistant.Desktop/PasswordLogin.cs;../SheepAssistant.Desktop/BrowserConnection.cs;../SheepAssistant.Desktop/ReleaseUpdate.cs" Link="Services/%(Filename)%(Extension)" />
     <!-- Only the native controller is used. Do not bring in WebView2.Wpf or WinForms. -->
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" GeneratePathProperty="true" ExcludeAssets="all" />
     <Reference Include="Microsoft.Web.WebView2.Core" HintPath="$(PkgMicrosoft_Web_WebView2)/lib_manual/netcoreapp3.0/Microsoft.Web.WebView2.Core.dll" />

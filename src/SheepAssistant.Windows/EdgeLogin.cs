@@ -7,7 +7,6 @@ using Avalonia.Threading;
 using Microsoft.Web.WebView2.Core;
 using SheepAssistant.Client;
 using SheepAssistant.Core;
-using SheepAssistant.Desktop;
 
 namespace SheepAssistant.Windows;
 

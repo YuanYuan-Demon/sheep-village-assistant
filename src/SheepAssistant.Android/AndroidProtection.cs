@@ -2,7 +2,7 @@ using Android.Security.Keystore;
 using Java.Security;
 using Javax.Crypto;
 using Javax.Crypto.Spec;
-using SheepAssistant.Desktop;
+using SheepAssistant.Client;
 
 namespace SheepAssistant.Mobile;
 

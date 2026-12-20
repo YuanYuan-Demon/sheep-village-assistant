@@ -6,7 +6,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-if (-not $IsWindows) { throw 'The WPF checks require Windows.' }
+if (-not $IsWindows) { throw 'The Avalonia Windows smoke test requires Windows.' }
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location -LiteralPath $root
 $snapshot = $null

@@ -2,9 +2,9 @@
 
 ## 边界与基线
 
-- 原项目 `src/SheepAssistant.Desktop`（WPF）、`publish/SheepAssistant` 保留作回退，不替换原发布目录。开始时 main 领先 origin/main 两个提交，工作区已有 README、Core、WPF、tests 的未提交修改和未跟踪的 `MineExcavation.cs`、`MineExcavationChecks.cs`；不得重置或漏掉这些文件。
+- 当前 `SheepAssistant.Dual.slnx` 包含 4 个产品项目和 3 个测试项目。旧 WPF 项目和专用测试已移除，可从 Git 历史查阅。以下早期记录中的 WPF 验证和构建产物仅供历史对照。Windows 沿用 v2 存储目录和 DPAPI 格式。
 - 不使用真实账号，不执行真实写入；只用临时配置、假传输、DemoSession 和离线窗口测试。构建不等于真机或线上验证。
-- 现有 `SheepAssistant.Core` 为 net10.0，无 WPF 依赖。直接使用 TaskRegistry 全部 5 个处理器、AccountSessions/QueueRunner、ForumLogin/AMF、DailySchedule、Frontline、SingleDispatch/TowerDispatch；不另写协议。WPF 的 MainWindow.* 还承担账号切换、保存、验证码和调度，不能只替换主窗口。
+- `SheepAssistant.Core` 为 net10.0，提供 TaskRegistry、AccountSessions/QueueRunner、ForumLogin/AMF、DailySchedule、Frontline、SingleDispatch/TowerDispatch。共享客户端负责账号切换、配置保存、验证码和调度。
 
 ## 路线
 
@@ -24,9 +24,9 @@
 | 原功能 | 双端入口及注意点 |
 | --- | --- |
 | MainWindow、账号配置、切换登录 | `Client/ViewModels/Accounts.cs`、`Services/Platform.cs`：登录核对 UID 后绑定或切换，队列不允许切换角色，自动登录遇验证码串行提示。缩写 Client 指 `src/SheepAssistant.Client`。 |
-| 登录/凭据 | `Windows/EdgeLogin.cs` 链接原 PasswordLogin、BrowserConnection；`Android/MobileLogin.cs` 使用 Core HTTP 表单和手动 WebView；`Android/AndroidProtection.cs` 使用 Keystore AES-GCM，禁止明文降级，Android 沙箱不备份。 |
+| 登录/凭据 | `Client/Services/ProfileStore.cs` 管理配置、凭据和会话。Windows 的 `EdgeLogin.cs`、`PasswordLogin.cs` 和 `BrowserConnection.cs` 使用 WebView2；Android 的 `MobileLogin.cs` 使用 WebView。两端共用 `Core/ForumBrowser.cs`。`Android/AndroidProtection.cs` 使用 Keystore AES-GCM，禁止明文降级。 |
 | 任务编辑 | `ViewModels/Items.cs`、`ShellViewModel.cs`、`Views/QueueView.axaml`：抓苦工、敲间谍狼、访问好友奖励、矿山加速及白名单、挖掘矿山（取消重开须确认）。校验草稿、500 ms 延时保存、撤销、复制、总览、排序、右键与触屏操作。总览以按任务分组的摘要代替 WPF 可点击表格列，点任务进入编辑。 |
-| 队列与历史 | `ViewModels/Execution.cs` 链接原 QueueExecutionService，模拟与真实会话隔离。全队列、单任务和从此处运行，进度、停止、分账号日志、复制、v2 JSON 历史。界面列最近 200 条，Windows 可打开完整目录。 |
+| 队列与历史 | `ViewModels/Execution.cs` 使用 `Client/Services/QueueExecutionService.cs`，模拟与真实会话隔离。全队列、单任务和从此处运行，进度、停止、分账号日志、复制、v2 JSON 历史。界面列最近 200 条，Windows 可打开完整目录。 |
 | 定时与派工 | 定时用原 DailySchedule、磁盘计划及按天独占 claim；另存 `avalonia-schedule.json`，不会只凭旧版授权启动联网执行。`ViewModels/Dispatch.cs` 复用 Frontline、SingleDispatch、TowerDispatch，塔地图/列表同步，派工绑定会话，不持久化。Android `RunService` 仅在联网队列和已确认的派工步骤运行时启动，普通切屏不再取消队列；后台不触发新定时或下一轮派工。已提交写入不撤回、不自动重发。 |
 | 配置传输 | `ViewModels/Transfer.cs`：只导入/导出账号与任务，导入追加、不覆盖，重新生成 ID、默认关闭勾选与记住密码，拒绝重复 UID。配置含个人信息，严禁提交到 Git。定时去重只对本机有效。 |
 | 更新 | `Services/ReleaseChannel.cs`：仅识别匹配平台的正式资产，不接受 WPF 包。Windows 复用 ReleaseUpdate 的 SHA256、路径、解压及版本校验；Android 跳转官方发布页，由用户及系统完成安装。当前测试 APK 不作为正式更新资产。 |
@@ -100,5 +100,5 @@ pwsh -NoProfile -File scripts/Test-AndroidEmulator.ps1 -Adb E:/tmp/sheep-net10/s
 ## 未验证项与下次接续
 
 1. 实测环境仅为 Android 15 MuMu，ARM64 通过模拟器原生桥转译，不等价于物理 ARM64 真机。尚未验证用户手机、API 28/36、各厂商软键盘、多窗口和低内存回收。
-2. 未进行真实账号登录、真实联网预览、任何游戏写入或联机升级。后续联调仍需授权，尤其是 Android HTTP → 游戏同步、WebView 安全提问与会话清理、验证码以及派工回执。未逐项证明与 WPF 的所有交互完全等价。回退前关闭新助手，原版本位于 `publish/SheepAssistant/羊村助手.exe`；如原版已有定时计划，留意其授权仍可能生效。
+2. 未进行真实账号登录、真实联网预览、任何游戏写入或联机升级。后续联调仍需授权，尤其是 Android 游戏同步、WebView 安全提问与会话清理、验证码以及派工回执。
 3. 尚无正式签名和线上发布联调。正式发布前另配受控密钥、验证同签升级，再接入双端 CI。测试密钥不进 Git；不将正式 APK 覆盖安装到含有重要数据的测试环境。

@@ -1,6 +1,5 @@
 using System.Net;
 using SheepAssistant.Core;
-using SheepAssistant.Desktop;
 
 namespace SheepAssistant.Client;
 

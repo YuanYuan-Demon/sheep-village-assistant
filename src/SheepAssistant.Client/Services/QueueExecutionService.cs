@@ -1,5 +1,5 @@
 using SheepAssistant.Core;
-namespace SheepAssistant.Desktop;
+namespace SheepAssistant.Client;
 
 public sealed class QueueExecutionService(AccountSessions sessions)
 {

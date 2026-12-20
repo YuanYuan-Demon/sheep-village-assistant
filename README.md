@@ -4,33 +4,36 @@
 
 [最新正式版与 SHA-256 校验文件](https://github.com/YuanYuan-Demon/sheep-village-assistant/releases/latest) · [Windows x64 安装包](https://github.com/YuanYuan-Demon/sheep-village-assistant/releases/latest/download/SheepAssistant-Avalonia-win-x64-Setup.exe) · [免安装 ZIP](https://github.com/YuanYuan-Demon/sheep-village-assistant/releases/latest/download/SheepAssistant-Avalonia-win-x64.zip) · [Android APK](https://github.com/YuanYuan-Demon/sheep-village-assistant/releases/latest/download/SheepAssistant-Android.apk)
 
-新入口见 `SheepAssistant.Dual.slnx`。`SheepAssistant.Client` 使用 Avalonia 12 和 CommunityToolkit.Mvvm，共享账号、任务、定时、前线与日志界面，复用 `SheepAssistant.Core`；Windows 和 Android 宿主负责系统凭据保护、浏览器、更新与生命周期。验证范围及续开发说明见 [PROGRESS.md](PROGRESS.md)。原 WPF 工程、原发布目录和原更新通道保留。
+解决方案见 `SheepAssistant.Dual.slnx`。`SheepAssistant.Client` 使用 Avalonia 12 和 CommunityToolkit.Mvvm，共享界面、账号存储、任务队列和图标资源；`SheepAssistant.Core` 提供游戏逻辑，Windows 和 Android 宿主负责系统凭据保护、浏览器、更新与生命周期。验证范围及维护入口见 [PROGRESS.md](PROGRESS.md)。
 
-- **Windows x64**：安装后从开始菜单打开「羊村助手 (Avalonia)」，或完整解压免安装 ZIP 后运行 `SheepAssistant.exe`。Windows 程序未做代码签名，可能出现 SmartScreen 或「未知发布者」提示，请核对来源和 SHA-256。两版沿用 `%LOCALAPPDATA%/SheepAssistant/v2`、DPAPI 和实例锁，不要同时运行。建议关闭两版并备份整个 v2 目录，卸载安装版不会删除配置。`SheepAssistant-win-x64.zip` 仅供旧版 WPF 更新。
+- **Windows x64**：安装后从开始菜单打开「羊村助手 (Avalonia)」，或完整解压免安装 ZIP 后运行 `SheepAssistant.exe`。程序未做代码签名，可能出现 SmartScreen 或「未知发布者」提示，请核对来源和 SHA-256。沿用旧版的 `%LOCALAPPDATA%/SheepAssistant/v2`、DPAPI 和实例锁。升级前请关闭旧版并备份整个 v2 目录，卸载安装版不会删除配置。
 - **Android 9+（arm64-v8a / x86_64）**：正式包与本地测试包签名不同，不能覆盖安装。**先在测试版「设置 → 导出配置」，将文件保存到应用外并确认可读，再卸载测试版、安装正式 APK、导入配置并重新登录。** 卸载会清除应用数据。配置在应用私有目录，密码与会话由 Android Keystore 保护。不要将 Windows `.bin` 移植到手机。详见[真机验收清单](ANDROID-CHECKLIST.md)。
 - **双端拖动排序**：按住任务或账号右侧的「≡」上下拖动，当前行高亮跟手，相邻行让位。松手落位并保存顺序；在列表外松手、按返回键或 Esc 可取消。滑动行内其他区域仍可滚动列表。
 - **截图**：主界面允许截图，浏览器登录弹窗仍禁止截图。Android 13 及以上关闭最近任务中的界面快照。分享截图前请遮挡登录名、UID、验证码和日志里的个人信息。
 - **迁移配置**：设置 → 导出配置 → 在另一设备导入。文件含登录名、UID 和任务参数，务必私下传输。新配置追加、不覆盖，重复 UID 拒绝导入；不导入密码、会话、历史或自动执行授权。手动登录确认 UID 后再勾选。
-- **执行边界**：先离线模拟，再按需要联网预览。联网执行前要绑定角色并确认。新版不因旧版启用了定时而直接执行；须在设置中单独授权。Windows 两版共用定时设置和当日标记，不同设备之间没有互斥锁。
+- **执行边界**：先离线模拟，再按需要联网预览。联网执行前要绑定角色并确认。新版不会因旧版启用了定时而直接执行，须在设置中单独授权。定时去重标记只在本机生效，不同设备之间没有互斥锁。
 - **Android 后台执行**：已启动的联网队列和正在执行的派工步骤可在切换应用后继续。允许通知后可点通知返回查看进度，点「全部停止」取消后续操作。定时启动、下一轮自动派工和验证码输入仍需回到前台。不要划掉应用或强行停止；系统省电限制或回收进程仍可能中断任务，已提交的请求不会自动重发。
-- **每日登录奖励（双端和原 WPF 版）**：点「登录」、浏览器登录或实际执行队列（含定时、复用会话）时，核对角色后自动领取当日可领的翻牌奖励，不用添加任务。日志显示领取结果和奖励明细。联网预览、只读查询和离线模拟不领取真实奖励。回执异常时请在游戏内核对，助手本次运行当天不会为同一 UID 重发。
+- **每日登录奖励**：登录或实际执行队列（含定时、复用会话）时，核对角色后自动领取当日可领的翻牌奖励，不用添加任务。联网预览、只读查询和离线模拟不领取真实奖励。回执异常时请在游戏内核对，助手本次运行当天不会为同一 UID 重发。
 
 ### 构建与离线验证
+
+每次推送到 `main` 后，[双端构建工作流](https://github.com/YuanYuan-Demon/sheep-village-assistant/actions/workflows/dual.yml) 自动运行，也可在 Actions 手动触发。在成功运行的 **Artifacts** 中分别下载 `SheepAssistant-Avalonia-win-x64`（免安装 ZIP）和 `SheepAssistant-Android-test`（测试 APK）。CI 不发布正式版。APK 使用构建机的测试签名，不同批次可能无法覆盖安装，卸载前请先导出配置。
 
 Windows x64、PowerShell 7、.NET 10 SDK。只构建 Windows 时不需要 Android 工作负载。完整发布需 `dotnet workload install android`、JDK 21、Android SDK platform 36、platform-tools 和 build-tools 36.0.0。
 
 ```powershell
+dotnet run -c Release --project tests/SheepAssistant.Tests
 dotnet run -c Release --project tests/SheepAssistant.Client.Tests
 dotnet run -c Release --project src/SheepAssistant.Windows -- --offline-smoke
-# 顺序运行三组测试、发布 EXE、检验 ZIP 并离线启动、发布并校验 APK
+# 顺序运行核心和客户端测试、发布 EXE、检验 ZIP 并离线启动、发布并校验 APK
 pwsh -NoProfile -File scripts/Publish-Dual.ps1 -AndroidSdk $env:ANDROID_HOME -JavaSdk $env:JAVA_HOME
 ```
 
-脚本可用 `-DotNet` 指定 SDK 的 dotnet.exe，`-OutputDirectory` 指定全新的输出目录。`--offline-smoke` 创建独立临时目录，不读取真实账号、恢复定时或检查更新；不带该选项时为正常使用。双端脚本只生成本地文件，`SheepAssistant-Android-test.apk` 仅供测试，不可发布。
+脚本默认只在 `publish/` 下输出 `SheepAssistant-Avalonia-win-x64.zip` 和 `SheepAssistant-Android-test.apk`，不生成独立校验文件。可用 `-OutputDirectory` 指定其他目录，`-DotNet` 指定 SDK 的 dotnet.exe。`--offline-smoke` 创建独立临时目录，不读取真实账号、恢复定时或检查更新；不带该选项时为正常使用。测试 APK 不可正式发布。
 
-## 原 WPF 版使用说明
+## 项目背景
 
-Windows 桌面工具，基于 C# / WPF / .NET 10，不需要 Node.js。迁移自项目附件中的 .NET Framework 4.8 + TypeScript 工具。参考 [MAA](https://github.com/MaaAssistantArknights/MaaAssistantArknights) dev-v2 的 WPF 前端、任务队列与启动账号切换的设计，独立实现羊村的 HTTP/AMF 通信与账号队列，不复制 MAA C++ 或 UI 源码。
+基于 C# / Avalonia / .NET 10，不需要 Node.js。迁移自项目附件中的 .NET Framework 4.8 + TypeScript 工具。参考 [MAA](https://github.com/MaaAssistantArknights/MaaAssistantArknights) dev-v2 的任务队列与启动账号切换设计，独立实现羊村的 HTTP/AMF 通信与账号队列，不复制 MAA C++ 或 UI 源码。
 
 ## 功能
 
@@ -43,9 +46,7 @@ Windows 桌面工具，基于 C# / WPF / .NET 10，不需要 Node.js。迁移自
 - 添加“好友矿山加速”任务后，可在右侧从已登录角色的好友列表添加白名单，也可按优先顺序粘贴游戏 UID，每行一个或用逗号分隔。“白名单优先”先处理名单，剩余额度继续帮助其他好友。“仅白名单”留空时会跳过该任务。预览检查开采状态和剩余名额，执行后重新读取帮助记录确认结果。
 - 添加“挖掘矿山”任务后，可选择 4、8 或 12 小时。手动或定时执行时，自己的矿山已完工就先自动领奖，日志显示收获。确认矿山已清空后，按设定时长选最多 3 名力量较高、剩余工期足够的空闲苦工开工。没有合适苦工也会先领奖。预览只提示可领，领取结果无法确认时不重发、不开工。正在挖掘时默认跳过；勾选“正在挖掘时取消并重开”并确认后，每次执行都会取消未完工的挖掘，放弃本轮进度和奖励，再重新检查苦工。
 - 账号信息、勾选状态和任务设置会自动保存。停止输入约半秒后可在顶部查看保存状态，切换账号和退出前会立即保存。已有角色改用其他登录名时，登录成功后才保存新账号信息。
-- 点击任务名或齿轮，在右侧编辑名称、类型和参数。无效输入不会覆盖上一次有效设置。“撤销更改”或 Esc 可撤销当前任务最近一次修改。点击“参数总览”可对比多条任务，“总览显示”控制六个参数列。点击总览中的参数可直接编辑。
-- 勾选框控制是否加入队列。“全选”和“清空”只调整当前账号的任务勾选状态，保留所有任务和参数。拖住任务行左侧的三横线或账号名称上下移动，松开鼠标保存顺序。拖动中按 Esc 或在列表外松开取消。
-- 右键任务可上移、下移、复制、重命名（F2）或删除。副本紧跟原任务，参数独立，每次执行都单独计算预算和次数。
+- 选择任务可修改名称、类型和参数。无效输入不会覆盖上一次有效设置。通过任务操作菜单可复制或删除任务，排序使用右侧拖动手柄。
 - 右键“单次运行”只运行所点任务。“从此处运行”还会按顺序运行其后已勾选的任务。两者仅作用于当前账号，即使该账号或起点任务未勾选也会纳入本次运行，原有勾选状态保持不变。子菜单可选离线模拟、联网预览或需确认的联网执行。
 - 论坛登录后，若游戏还没同步或遇到临时网络故障，助手最多再读取两次登录状态，不重复提交密码或验证码。已记住登录状态的账号可以稍后再次预览队列，继续连接游戏。
 - 联网预览不发写请求；联网执行需确认；离线模拟完全独立、不连接服务器。抓苦工先用好友列表筛选，资料不全才补查，执行前仍会复核价格和资格。敲狼只处理好友和间谍狼名单的交集。
@@ -54,7 +55,7 @@ Windows 桌面工具，基于 C# / WPF / .NET 10，不需要 Node.js。迁移自
 - 抓苦工和敲间谍狼自动跳过好友地图，提交前分别复核雇佣条件和间谍狼名单。如需拜访奖励，请添加“访问好友奖励”任务。跳过地图的流程尚未用真实账号验证。
 - 勾选的账号并行运行，同一账号按列表顺序执行勾选的任务。某个账号未登录、核对失败或任务异常时，其余账号继续执行。重复绑定同一 UID 的账号会跳过，避免同一角色重复操作。
 - 运行时可点击左侧账号，查看各自的当前任务、完成数和日志。切换查看不影响执行，运行结束前锁定配置和排序。“全部停止”会取消所有未完成的账号。写请求不自动重发，停止后仍需核对在途写入回执。
-- 配置位于 `%LOCALAPPDATA%/SheepAssistant/v2/profiles.json`。“记住密码”默认勾选。保存配置时，助手按账号使用 Windows DPAPI CurrentUser 加密保存密码，无需先进入游戏。登录状态单独加密保存。论坛已确认登录但游戏仍在同步时，下次可继续连接。密码和 Cookie 不写入配置 JSON。
+- Windows 配置位于 `%LOCALAPPDATA%/SheepAssistant/v2/profiles.json`，使用 DPAPI CurrentUser 保护敏感数据。Android 使用应用私有目录和系统 Keystore。密码和 Cookie 不写入配置 JSON。
 - 启动时只读取本机账号配置，不自动登录或联网核对角色。点“登录”仅登录当前账号，不执行任务。联网预览、执行和右键单项运行时按需自动登录，优先复用会话，失效时尝试已保存的密码。登录状态最多复用 30 天，重启不延长时限，服务器可能提前使其失效。需要验证码时在助手内输入后继续。离线模拟不登录。账号菜单中的“退出登录”清除当前会话和恢复状态，保留已记住的密码。取消勾选“记住密码”或点击“清除密码”会删除该账号的本机密码和恢复状态。
 
 ## 前线查询、单次指派和自动派工
@@ -76,18 +77,6 @@ Windows 桌面工具，基于 C# / WPF / .NET 10，不需要 Node.js。迁移自
 
 依据同一归档 `MainClass.swf` 的 `GameInfoSelfPanelFun.getCurrWolfGroupNum`、`GameMap.getWolfWaveNum`、`SlaveEveryBaseUI.checkIsWorking`、`TestStage`、`BuildTowerUIListFun` 和 `Tower.getBuildCost/getBuildTime/sendUpgrade`。自己的前线采用无参数 `user.get_umap`；带好友 UID 的地图访问仍按不可重发操作处理。写入只调用 `umap.upgrade_building`，同时核对回执、塔状态和银币变化；不确定时不自动重发。离线回归见 `tests/SheepAssistant.Tests/FrontlineChecks.cs` 和 `tests/SheepAssistant.Tests/SingleDispatchChecks.cs`。
 
-## 运行和验证
-
-Windows x64，安装 .NET 10 SDK，在仓库根目录运行：
-
-```powershell
-dotnet run --project src/SheepAssistant.Desktop
-dotnet run --project tests/SheepAssistant.Tests
-dotnet publish src/SheepAssistant.Desktop -c Release -r win-x64 --self-contained true -o publish/SheepAssistant
-```
-
-本地固定使用 `publish/SheepAssistant/羊村助手.exe`，保留同目录依赖。再次发布前关闭助手主窗口，重复上面的命令即可更新。仍在使用 `SheepAssistant.exe` 的旧版用户需手动解压一次新版发布包，后续可继续使用程序内更新。CI 进行 Windows Release 构建、离线测试及发布产物上传。
-
 ## 用 act 在本机运行 CI
 
 在 Windows x64 上安装 Git、PowerShell 7、.NET 10 SDK 和 [act](https://github.com/nektos/act)。本机已配置的仓库可以直接运行下列命令。
@@ -103,7 +92,7 @@ pwsh -NoProfile -File scripts/Invoke-LocalCI.ps1 -Revision HEAD
 
 确认没有其他 Git 钩子配置后，运行 `git config --local core.hooksPath .githooks` 即可为当前仓库启用自动检查。推送分支时，钩子把待推送的提交检出到临时目录，再运行 `.github/workflows/dotnet.yml` 的 `verify` 作业。检查失败会阻止推送。一次推送中相同的提交只检查一次，删除分支和推送标签会跳过。可用 `git config --local --unset core.hooksPath` 恢复默认钩子目录。
 
-本地验证包括桌面构建、离线回归测试、Windows 窗口测试、x64 打包和更新包校验。运行结束后清理临时副本，保留日常使用的 `publish/SheepAssistant`。本地不上传产物，也不运行 `release.yml`。GitHub 上的验证和发布草稿由各自的工作流触发。
+本地和 PR 检查运行核心离线回归、Avalonia 客户端测试和新版 Windows 离线启动检查，不需要 Android SDK，也不上传产物。推送到 `main` 后由双端工作流打包并上传。
 
 ## 使用流程
 
@@ -117,13 +106,11 @@ pwsh -NoProfile -File scripts/Invoke-LocalCI.ps1 -Revision HEAD
 
 运行日志默认显示当前账号的任务日志和公共消息。勾选“全部账号”可合并查看。通过 Ctrl 或 Shift 多选，按 Ctrl+C 按时间顺序复制所选行。“复制全部”只复制当前显示范围内的日志。转发日志前请检查账号名及角色信息。
 
-运行 `dotnet run --project tests/SheepAssistant.Desktop.Tests -- --public-form` 可单独验证 WebView2 能否加载论坛公开表单和验证码。该检查不提交账号密码。
-
 任务设置会自动保存。**每次运行每个任务**都重新计算预算和次数，不跨任务或跨次累加。例如预算设为 1000 银币，本次用了 600，下次运行仍按 1000 计算；实际可用金额还受余额和预留限制。离线模拟每次重置；联网预览不会修改服务器状态，因此重复任务的预览不代表累计结果。
 
-## 迁移状态和限制
+## 验证范围与限制
 
-此分支为迁移候选，需通过 Windows CI 和实际客户端联调后方可替换原版本。原版完整测试集和完整 GUI 交互自动化测试尚未迁移。验证码不自动破解；账号切换只在已验证的独立会话之间进行。不含 MAA 的图像识别/ADB/游戏截图逻辑，因为羊村现有工具直接使用 HTTP/AMF。未执行真实账号登录或真实写请求。
+自动化回归使用离线模拟和假传输，不使用真实账号或提交真实游戏请求。验证码由用户输入，不自动破解。
 
 ### 好友筛选和提交前核对
 
@@ -152,22 +139,14 @@ pwsh -NoProfile -File scripts/Invoke-LocalCI.ps1 -Revision HEAD
 
 ## 每日定时与运行历史
 
-定时默认关闭；启用时需明确确认联网执行。采用本机时间，助手必须保持运行，触发窗口 5 分钟，同一天最多尝试一次（含失败、取消），跨午夜按原计划日期去重，不补跑、不自动重试写入。使用磁盘中已保存的账号队列。可选择优先恢复已保存的登录状态，失效后仅在服务器无需验证码时尝试已保存的密码；各账号独立恢复，需要验证码或 UID 不符时只停止对应账号；手动退出后本次启动期间不定时恢复该账号。新增 Windows STA 测试覆盖双栏任务编排、单项和部分队列运行、账号切换、拖动排序、配置、DPAPI、每日去重和历史持久化。启动时使用独占文件锁，避免同一配置目录的双实例同时执行。设置区只显示适用于该任务的参数。运行记录保存于本机 history 目录，每次运行独立 JSON，汇总全部账号的日志，部分账号失败时标为“部分失败”，可通过“历史记录”打开目录；最多记录每轮 10000 行，不记录密码、Cookie 或原始 RPC 数据。日志含账号配置名及好友昵称，请注意本机隐私。
+定时默认关闭；启用时需明确确认联网执行。采用本机时间，助手必须保持运行，同一天最多尝试一次，失败或取消后不会自动重发写入。运行记录保存于本机 history 目录，每次运行独立 JSON，界面显示最近 200 条。日志含账号配置名及好友昵称，请注意隐私。
 
-## 桌面架构与发布
+## 发布与更新
 
-WPF UI 4.2.0 FluentWindow + 主题字典；MainViewModel 提供命令、运行状态与任务进度，窗口仍负责验证码、对话框及配置编辑。扩展任务需实现 ITaskHandler、注册 TaskRegistry，并增加类型及界面参数（添加任务菜单直接从注册表生成），QueueRunner 无需改动。点击主窗口的关闭按钮或按 Alt+F4 退出助手。运行中关闭会先取消各账号的任务，保存运行记录后自动退出。助手不驻留系统托盘，也不设置开机自启。
+正式发布时，在 `main` 对应提交上创建匹配版本的 `vX.Y.Z` 标签和 Release 草稿。使用 NSIS 3 编译 `scripts/WindowsInstaller.nsi`（参数见文件首行，输入为已验证的 Avalonia ZIP 解压目录）。使用仓库外的正式密钥签署 Android APK，核对证书指纹和版本。正式版 Windows 自动更新所需的 ZIP 校验文件须在发布时另行提供，不由双端打包脚本生成。
 
-在 main 对应提交上创建匹配版本的 `vX.Y.Z` 标签后，Release workflow 运行测试并将旧版 WPF 更新包和 SHA-256 上传至草稿。使用 NSIS 3 编译 `scripts/WindowsInstaller.nsi`（参数见文件首行，输入为已验证的 Avalonia ZIP 解压目录）。使用仓库外的正式密钥签署 Android APK，核对证书指纹和版本。补齐安装包、免安装 ZIP、正式 APK 及各自的 SHA-256，验证后再公开草稿。
+Windows 更新只接受对应平台的 Avalonia ZIP 和 SHA-256，校验并解压到独立版本目录，不覆盖正在运行的文件。Android 跳转至官方发布页，由用户和系统完成安装。CI 测试 APK 不用于正式更新。
 
-检查更新按钮从固定 GitHub 仓库读取正式版本，用户确认后下载和校验，在本机独立版本目录解压，启动新版并保留旧目录；不会静默下载或替换正在运行的文件。SHA256 只能验证传输与发布资产一致，当前尚无 Authenticode 签名。最小化到任务栏时定时任务仍可运行。关闭助手或系统睡眠后，定时任务不会执行。
-
-启动时自动检查正式版本（可在“更新设置”中关闭）；仅通知用户，不会未经确认安装。队列执行服务与任务处理器解耦，新增 Windows 测试覆盖 Fluent 主窗口 XAML 构造、ViewModel 命令、进度、取消、版本比较、更新路径与自动检查偏好。当前更新渠道仅 x64，更新安装尚需真实发布包联调；未启用代码签名。
-
-## 浏览器登录（Edge WebView2）
-
-若论坛要求安全提问或其他手动验证，在“更多账号操作”中选择“浏览器登录（安全提问）”，在专用窗口正常登录，再点击“登录完成，连接游戏”。需要安装 Microsoft Edge WebView2 Runtime。窗口使用 InPrivate 临时会话，不读取普通浏览器资料，也不自动填写或破解验证码。仅允许 HTTPS 论坛和游戏顶层页面。助手核对角色后，可按配置加密保存本站登录状态供手动登录或执行任务时恢复。“清除浏览器登录”可清除旧版浏览器资料及当前会话。
-
-CI 增加原版论坛表单、验证码、单次提交、登录失败阻断、浏览器会话恢复的离线 HTTP 假传输测试；对真正发布目录生成 ZIP，测试错误 SHA256 拦截、正确 SHA256 解压和版本校验，不启动更新后的程序。
+核心离线测试覆盖论坛表单、验证码、单次提交、登录失败阻断和浏览器会话恢复。双端打包时验证新版 Windows ZIP 的 SHA-256、解压路径和版本，并离线启动解压后的程序。
 
 点击“导入旧版凭据”可填入用户名和密码，助手不会自动提交。勾选“记住密码”可加密保存到当前配置，旧版文件保留。新增任务兼容测试覆盖价格保护期、抓取顺序和价格组合、新增与补足人数、重复好友、满员、预算/预留、价格变化和部分读失败。

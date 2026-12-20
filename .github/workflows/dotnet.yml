@@ -1,7 +1,5 @@
-name: .NET 10 Windows verification
+name: Avalonia Windows verification
 on:
-  push:
-    branches: [main, 'feat/dotnet10-task-queue']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -16,18 +14,9 @@ jobs:
         if: ${{ !env.ACT }}
         with:
           dotnet-version: '10.0.x'
-      - name: Build desktop
-        run: dotnet build src/SheepAssistant.Desktop/SheepAssistant.Desktop.csproj -c Release
       - name: Run offline regression checks
         run: dotnet run --project tests/SheepAssistant.Tests/SheepAssistant.Tests.csproj -c Release
-      - name: Run Windows desktop storage and dialog checks
-        run: dotnet run --project tests/SheepAssistant.Desktop.Tests/SheepAssistant.Desktop.Tests.csproj -c Release
-      - name: Publish Windows x64
-        run: dotnet publish src/SheepAssistant.Desktop/SheepAssistant.Desktop.csproj -c Release -r win-x64 --self-contained true -o TestResults/ci-publish
-      - name: Verify actual publish package update
-        run: dotnet run --project tests/SheepAssistant.Desktop.Tests -c Release --no-build -- --verify-publish TestResults/ci-publish
-      - uses: actions/upload-artifact@v6
-        if: ${{ !env.ACT }}
-        with:
-          name: SheepAssistant-win-x64
-          path: TestResults/ci-publish/
+      - name: Run Avalonia client checks
+        run: dotnet run --project tests/SheepAssistant.Client.Tests -c Release
+      - name: Run Windows offline smoke test
+        run: dotnet run --project src/SheepAssistant.Windows -c Release -- --offline-smoke

@@ -5,7 +5,7 @@ using Android.OS;
 using Android.Util;
 using Android.Widget;
 using SheepAssistant.Core;
-using SheepAssistant.Desktop;
+using SheepAssistant.Client;
 using SheepAssistant.Mobile;
 
 namespace SheepAssistant.DeviceTests;

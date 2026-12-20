@@ -7,8 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../SheepAssistant.Core/SheepAssistant.Core.csproj" />
-    <Compile Include="../SheepAssistant.Desktop/ProfileStore.cs;../SheepAssistant.Desktop/QueueExecutionService.cs" Link="Services/%(Filename)%(Extension)" />
-    <AvaloniaResource Include="../SheepAssistant.Desktop/Assets/SheepAssistant.png" Link="Assets/SheepAssistant.png" />
+    <AvaloniaResource Include="Assets/SheepAssistant.png" />
     <PackageReference Include="Avalonia" Version="12.2.2" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />

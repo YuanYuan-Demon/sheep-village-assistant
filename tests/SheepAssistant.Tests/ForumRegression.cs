@@ -119,6 +119,24 @@ flashvars = { base_url: "https://tdsheep.tdsheepvillage.com/", session_name: "si
         await Reject(() => ForumBrowser.WaitForGameAsync(_ => throw new ForumSessionExpired("expired"), default,
             openGame: () => entries++), "expired");
         Check(entries == 1, "expired forum never opens game");
+
+        using var stop = new CancellationTokenSource();
+        reads = 0;
+        try
+        {
+            await ForumBrowser.WaitForGameAsync(_ => { reads++; throw new GameLoginPending("mock"); },
+                stop.Token, _ => stop.Cancel());
+            throw new Exception("browser cancellation ignored");
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { Check(reads == 1, "cancel browser retry"); }
+
+        reads = 0;
+        await Reject(() => ForumBrowser.WaitForGameAsync(_ =>
+        {
+            if (++reads == 1) throw new ReadFailure("temporary read failure");
+            throw new InvalidDataException("unverified session");
+        }, default), "unverified session");
+        Check(reads == 2, "retry only transient browser failures");
     }
     sealed class Mock(string form = Form,bool loggedIn = true,bool disconnect = false,string game = Game,
         string user = "用户名", string field = "username", bool remember = false) : HttpMessageHandler

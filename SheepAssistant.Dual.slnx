@@ -7,13 +7,9 @@
     <Project Path="src/SheepAssistant.Windows/SheepAssistant.Windows.csproj" />
     <Project Path="src/SheepAssistant.Android/SheepAssistant.Android.csproj" />
   </Folder>
-  <Folder Name="/WPF Fallback/">
-    <Project Path="src/SheepAssistant.Desktop/SheepAssistant.Desktop.csproj" />
-  </Folder>
   <Folder Name="/Tests/">
     <Project Path="tests/SheepAssistant.Android.Tests/SheepAssistant.Android.Tests.csproj" />
     <Project Path="tests/SheepAssistant.Tests/SheepAssistant.Tests.csproj" />
     <Project Path="tests/SheepAssistant.Client.Tests/SheepAssistant.Client.Tests.csproj" />
-    <Project Path="tests/SheepAssistant.Desktop.Tests/SheepAssistant.Desktop.Tests.csproj" />
   </Folder>
 </Solution>

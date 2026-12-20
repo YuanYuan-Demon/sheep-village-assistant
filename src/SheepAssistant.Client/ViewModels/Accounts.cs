@@ -4,7 +4,6 @@ using System.Net.Mail;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SheepAssistant.Core;
-using SheepAssistant.Desktop;
 
 namespace SheepAssistant.Client;
 
