@@ -29,7 +29,7 @@ dotnet run -c Release --project src/SheepAssistant.Windows -- --offline-smoke
 pwsh -NoProfile -File scripts/Publish-Dual.ps1 -AndroidSdk $env:ANDROID_HOME -JavaSdk $env:JAVA_HOME
 ```
 
-脚本默认只在 `publish/` 下输出 `SheepAssistant-Avalonia-win-x64.zip` 和 `SheepAssistant-Android-test.apk`，不生成独立校验文件。可用 `-OutputDirectory` 指定其他目录，`-DotNet` 指定 SDK 的 dotnet.exe。`--offline-smoke` 创建独立临时目录，不读取真实账号、恢复定时或检查更新；不带该选项时为正常使用。测试 APK 不可正式发布。
+脚本默认覆盖固定位置：直接运行 `publish/Windows/SheepAssistant.exe`，分发包为 `publish/SheepAssistant-Avalonia-win-x64.zip` 和 `publish/SheepAssistant-Android-test.apk`。打包前和覆盖前会正常关闭本项目内运行的助手；若有未保存提示，请先处理，脚本不会强制结束进程。双端验证通过后才更新产物。可用 `-OutputDirectory` 指定其他目录，`-DotNet` 指定 SDK 的 dotnet.exe。`--offline-smoke` 创建独立临时目录，不读取真实账号、恢复定时或检查更新；不带该选项时为正常使用。测试 APK 不可正式发布。
 
 ## 项目背景
 

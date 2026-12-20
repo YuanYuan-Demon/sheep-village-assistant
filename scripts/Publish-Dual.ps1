@@ -20,10 +20,23 @@ function Run([string]$Program, [string[]]$Parameters) {
     & $Program @Parameters
     if ($LASTEXITCODE -ne 0) { throw "$Program failed: $LASTEXITCODE" }
 }
+function Close-ProjectAssistant {
+    $root = $PWD.Path.TrimEnd('\') + '\'
+    $target = Join-Path ([IO.Path]::GetFullPath($OutputDirectory, $PWD.Path)) 'Windows/SheepAssistant.exe'
+    foreach ($app in Get-Process -Name SheepAssistant -ErrorAction SilentlyContinue) {
+        $path = $app.Path
+        if (!$path -or ($path -ne $target -and !$path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase))) { continue }
+        Write-Host "Closing $path (PID $($app.Id))..."
+        # Allow the normal exit handler to flush pending edits; never discard a save prompt.
+        if (!$app.HasExited) { [void]$app.CloseMainWindow() }
+        if (!$app.WaitForExit(30000)) { throw "Please resolve any save prompt and close $path before publishing." }
+    }
+}
 # Publish into an isolated staging directory, never into a previous build.
-$stage = Join-Path ([IO.Path]::GetTempPath()) ("sheep-dual-" + [Guid]::NewGuid().ToString('N'))
+$stage = Join-Path ($env:PI_SCRATCH_DIR ?? [IO.Path]::GetTempPath()) ("sheep-dual-" + [Guid]::NewGuid().ToString('N'))
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
+    Close-ProjectAssistant
     $windows = Join-Path $stage 'Windows'
     $android = Join-Path $stage 'Android'
     $zip = Join-Path $stage 'SheepAssistant-Avalonia-win-x64.zip'
@@ -54,11 +67,13 @@ try {
         if (!$manifest.Contains($marker)) { throw "APK missing $marker" }
     }
     Write-Host 'APK package checks passed. Local test certificate only; not for public distribution.'
-    # Only replace the two deliverables after both packages pass verification.
+    # The user may have reopened the app while the tests and builds ran.
+    Close-ProjectAssistant
     $out = (New-Item -ItemType Directory -Path $OutputDirectory -Force).FullName
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip, (Join-Path $out 'Windows'), $true)
     Copy-Item -LiteralPath $zip -Destination $out -Force
     Copy-Item -LiteralPath $signed -Destination (Join-Path $out 'SheepAssistant-Android-test.apk') -Force
-    Write-Host "Windows ZIP and Android test APK saved to $out"
+    Write-Host "Windows/SheepAssistant.exe, Windows ZIP and Android test APK saved to $out"
 } finally {
     Pop-Location
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
