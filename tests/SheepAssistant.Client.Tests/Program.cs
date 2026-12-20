@@ -73,6 +73,7 @@ static class Program
                 return;
             }
             Checks(root).GetAwaiter().GetResult();
+            CheckWhitelist(Path.Combine(root, "whitelist")).GetAwaiter().GetResult();
             BackgroundRuns(root).GetAwaiter().GetResult();
             Layout(Path.Combine(root, "layout"));
             Console.WriteLine($"PASS {passed} client checks (isolated, no real network)");
@@ -500,6 +501,54 @@ static class Program
             vm.Status == "联网预览 · 成功" && !vm.Prompting && login.Sessions.Count == 1,
             "tapping confirm continues the waiting queue once");
     }
+    static async Task CheckWhitelist(string folder)
+    {
+        var work = new Workspace(folder, new FakeLogin());
+        TaskSpec Help(string ids) => new() { Kind = TaskKind.MineHelp, Options = new() { MineFriendUids = ids } };
+        work.Store.Save([
+            new AccountProfile { Username = "fixture", ExpectedUid = "101", RememberLogin = false, Tasks = [Help("b，a,b missing")] },
+            new AccountProfile { ExpectedUid = "202", Tasks = [Help("b")] }
+        ]);
+        using var vm = new ShellViewModel(work) { Password = "test-only" };
+        var draft = vm.Draft!;
+        Check(draft.Whitelist.Select(f => f.Uid).SequenceEqual(["b", "a", "missing"]), "old whitelist keeps UID priority and removes duplicates");
+        await vm.RosterCommand.ExecuteAsync(null);
+        Check(draft.Whitelist.Select(f => f.Name).SequenceEqual(["好友 B", "好友 A", "待识别"]), "roster resolves existing whitelist with fallback");
+        vm.PickFriendCommand.Execute(vm.Friends.Single(f => f.Uid == "c"));
+        Check(draft.Whitelist.Last() == new FriendIdentity("c", "好友 C"), "picked friend shows name immediately");
+        draft.Uids = "c\nb";
+        Check(vm.Flush() && work.Store.Load()[0].MineFriendNames is { Count: 2 } saved && saved["c"] == "好友 C" && saved["b"] == "好友 B",
+            "save only selected names after edits");
+        vm.SelectAccount(vm.Accounts[1]);
+        Check(vm.Draft!.Whitelist.Single().Name == "待识别", "whitelist names do not leak across accounts");
+        vm.SelectAccount(vm.Accounts[0]);
+        Check(vm.Draft!.Whitelist.Select(f => f.Name).SequenceEqual(["好友 C", "好友 B"]), "whitelist names follow edited order after switching back");
+        using var export = new MemoryStream();
+        await Answer(vm, vm.ExportAsync(() => Task.FromResult<Stream?>(export)), true);
+        var exported = ProfileStore.DecodeProfiles(export.ToArray())[0];
+        Check(exported.MineFriendNames == null && exported.Tasks[0].Options.MineFriendUids == "c\nb", "export contains UIDs but not cached names");
+    }
+    static void CheckWhitelistView(Window window, string folder)
+    {
+        var login = new FakeLogin();
+        using var vm = new ShellViewModel(new Workspace(folder, login));
+        var root = new MainView { DataContext = vm };
+        window.Content = root;
+        vm.SelectTask(vm.Current.Tasks[0]);
+        foreach (var width in new[] { 1180, 360 })
+        {
+            window.Width = width; window.Height = 770;
+            Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
+            using var frame = window.CaptureRenderedFrame();
+            var names = root.GetVisualDescendants().OfType<TextBlock>()
+                .Where(t => t.IsEffectivelyVisible && t.DataContext is FriendIdentity)
+                .Select(t => t.Inlines!.OfType<Avalonia.Controls.Documents.Run>().First().Text);
+            Check(names.SequenceEqual(["好友 C", "好友 B"]) && login.Sessions.Count == 0, $"{width}px cached whitelist rendered offline after restart");
+            if (Environment.GetEnvironmentVariable("SHEEP_RENDER_TESTS") is { Length: > 0 } output)
+                frame!.Save(Path.Combine(output, $"whitelist-{width}.png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+        }
+        window.Content = null;
+    }
     static void Layout(string folder)
     {
         App.OpenWorkspace = () => new Workspace(folder, new FakeLogin());
@@ -536,6 +585,7 @@ static class Program
         CheckShortQueue(window, root, vm);
         Check(vm.Flush() && vm.Current.Tasks.Count == 3 && vm.Current.Tasks.All(t => t.Spec.Options.MaxHires == 3), "switching widths and tabs retains drafts");
         CheckTouchDrag(window, root, vm);
+        CheckWhitelistView(window, Path.Combine(Path.GetDirectoryName(folder)!, "whitelist"));
         CheckBackgroundCaptcha(window, Path.Combine(folder, "challenge"));
         window.Close();
     }

@@ -132,6 +132,7 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         {
             row.Profile.Enabled = row.Enabled;
             row.Profile.Tasks = row.Tasks.Select(t => { t.Spec.Enabled = t.Enabled; return t.Spec; }).ToList();
+            row.KeepWhitelistNames();
         }
         Store.Save(Accounts.Select(a => a.Profile));
         Current.Refresh();
@@ -158,7 +159,7 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         if (SelectedTask != null) SelectedTask.Active = false;
         SelectedTask = task; Friends.Clear(); Search = "";
         if (task != null) task.Active = true;
-        Draft = task == null ? null : new(task.Spec, MarkDirty);
+        Draft = task == null ? null : new(task.Spec, MarkDirty, Current.FriendNames);
     }
     public void SelectTask(TaskItem task)
     {

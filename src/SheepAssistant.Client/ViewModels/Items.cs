@@ -11,6 +11,7 @@ public sealed partial class AccountItem : ObservableObject
     readonly ShellViewModel owner;
     public AccountProfile Profile { get; }
     public ObservableCollection<TaskItem> Tasks { get; } = [];
+    internal Dictionary<string, string> FriendNames { get; }
     public string Title => Profile.Name;
     public string Identity => Profile.ExpectedUid.Length == 0 ? "尚未绑定" : "UID " + Profile.ExpectedUid;
     [ObservableProperty] bool enabled;
@@ -20,8 +21,17 @@ public sealed partial class AccountItem : ObservableObject
     {
         this.owner = owner;
         Profile = profile;
+        FriendNames = profile.MineFriendNames is { } saved ? new(saved) : [];
         enabled = profile.Enabled;
         foreach (var task in profile.Tasks) Tasks.Add(new(owner, task));
+    }
+    internal void KeepWhitelistNames()
+    {
+        // The full roster stays in memory. Only names referenced by this account's tasks go to disk.
+        var uids = Tasks.Where(t => t.Spec.Kind == TaskKind.MineHelp)
+            .SelectMany(t => t.Spec.Options.MineWhitelist()).Distinct();
+        var names = uids.Where(FriendNames.ContainsKey).ToDictionary(uid => uid, uid => FriendNames[uid]);
+        Profile.MineFriendNames = names.Count == 0 ? null : names;
     }
     partial void OnEnabledChanged(bool value) => owner.MarkDirty();
     public void Refresh()
@@ -132,18 +142,31 @@ public sealed partial class TaskDraft : ObservableObject
     [ObservableProperty] string maxHires;
     [ObservableProperty] string maxWolves;
     [ObservableProperty] bool whitelistOnly;
-    [ObservableProperty] string uids;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(Whitelist))] string uids;
     [ObservableProperty] int hours;
     [ObservableProperty] bool restart;
-    public TaskDraft(TaskSpec task, Action edited)
+    readonly IReadOnlyDictionary<string, string> friendNames;
+    public FriendIdentity[] Whitelist
     {
+        get
+        {
+            string[] ids;
+            try { ids = new TaskOptions { MineFriendUids = Uids }.MineWhitelist(); }
+            catch (InvalidDataException) { return []; } // Incomplete edits are validated on save.
+            return ids.Select(uid => new FriendIdentity(uid, friendNames.GetValueOrDefault(uid) ?? "待识别")).ToArray();
+        }
+    }
+    internal void RefreshWhitelist() => OnPropertyChanged(nameof(Whitelist));
+    public TaskDraft(TaskSpec task, Action edited, IReadOnlyDictionary<string, string> friendNames)
+    {
+        this.friendNames = friendNames;
         var o = task.Options;
         name = task.Name; index = Array.FindIndex(handlers, h => h.Kind == task.Kind);
         order = (int)o.Order; price = (int)o.Price - 1; fillToTarget = o.FillToTarget;
         budget = o.Budget?.ToString() ?? ""; reserve = o.Reserve.ToString(); power = o.MinPower.ToString();
         maxHires = o.MaxHires.ToString(); maxWolves = o.MaxWolves.ToString(); whitelistOnly = o.MineWhitelistOnly;
         uids = o.MineFriendUids ?? ""; hours = o.MineHours / 4 - 1; restart = o.RestartActiveMine;
-        PropertyChanged += (_, _) => edited();
+        PropertyChanged += (_, e) => { if (e.PropertyName != nameof(Whitelist)) edited(); };
     }
     public static long Number(string? value, string label, long max = long.MaxValue) =>
         long.TryParse(value?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n <= max

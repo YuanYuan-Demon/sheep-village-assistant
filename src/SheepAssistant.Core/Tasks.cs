@@ -81,6 +81,8 @@ public sealed record AccountProfile
     public string LoginFor(LoginMethod mode) => mode == Method ? Username : AlternateLogin;
     public string ExpectedUid { get; set; } = "";
     public bool Enabled { get; set; } = true;
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? MineFriendNames { get; set; }
     public List<TaskSpec> Tasks { get; set; } = [new() { Kind = TaskKind.Workers }, new() { Kind = TaskKind.Wolves }];
 }
 public sealed record TaskResult(int Hires, long Silver, int Wolves, int Skipped)

@@ -44,7 +44,7 @@ public sealed partial class ShellViewModel
             ct.ThrowIfCancellationRequested();
             var added = incoming.Select(p => new AccountItem(this, p with
             {
-                Id = Guid.NewGuid(), Enabled = false, RememberLogin = false,
+                Id = Guid.NewGuid(), Enabled = false, RememberLogin = false, MineFriendNames = null,
                 Tasks = p.Tasks.Select(t => t with { Id = Guid.NewGuid() }).ToList()
             })).ToArray();
             Store.Save(Accounts.Concat(added).Select(a => a.Profile));
@@ -62,7 +62,7 @@ public sealed partial class ShellViewModel
             if (destination == null) return;
             ct.ThrowIfCancellationRequested();
             if (destination.CanSeek) destination.SetLength(0);
-            await JsonSerializer.SerializeAsync(destination, Accounts.Select(a => a.Profile), cancellationToken: ct);
+            await JsonSerializer.SerializeAsync(destination, Accounts.Select(a => a.Profile with { MineFriendNames = null }), cancellationToken: ct);
             Status = "已导出配置，请妥善保管";
         });
     }

@@ -268,7 +268,14 @@ public sealed partial class ShellViewModel
             await EnsureLoginAsync(p, false, Password, ct);
             var session = await sessions.SwitchAsync(p, ct);
             var list = await FriendTasks.ReadRosterAsync(session, p.ExpectedUid, ct);
-            Friends.Clear(); foreach (var friend in list) Friends.Add(friend);
+            Friends.Clear(); Current.FriendNames.Clear();
+            foreach (var friend in list)
+            {
+                Friends.Add(friend);
+                if (!string.IsNullOrWhiteSpace(friend.Name)) Current.FriendNames[friend.Uid] = friend.Name;
+            }
+            Draft?.RefreshWhitelist();
+            SaveProfiles();
             OnPropertyChanged(nameof(FilteredFriends)); Status = $"已读取 {list.Length} 位好友";
         });
     }

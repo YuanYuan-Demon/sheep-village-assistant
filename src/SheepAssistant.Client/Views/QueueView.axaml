@@ -121,7 +121,17 @@
               <TextBlock Classes="note" IsVisible="{Binding Draft.Visits}" Text="自动跳过自己、重复和已拜访的好友，按每日上限领取。预览只估算，不进入好友地图。" />
               <StackPanel IsVisible="{Binding Draft.Help}" Spacing="6">
                 <CheckBox Content="只帮助白名单好友" IsChecked="{Binding Draft.WhitelistOnly}" />
-                <TextBox Text="{Binding Draft.Uids}" PlaceholderText="按优先级填 UID，逗号或换行分隔" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="82" />
+                <ItemsControl ItemsSource="{Binding Draft.Whitelist}">
+                  <ItemsControl.ItemTemplate><DataTemplate x:DataType="core:FriendIdentity">
+                    <Border Background="{StaticResource Mint}" CornerRadius="6" Padding="8,5" Margin="0,0,0,3">
+                      <TextBlock TextWrapping="Wrap">
+                        <Run Text="{Binding Name}" FontWeight="SemiBold" Foreground="{StaticResource Pine}" />
+                        <Run Text="  " /><Run Text="{Binding Uid}" FontSize="13" Foreground="{StaticResource Quiet}" />
+                      </TextBlock>
+                    </Border>
+                  </DataTemplate></ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBox Text="{Binding Draft.Uids}" PlaceholderText="按优先级填 UID，逗号或换行分隔" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="48" />
                 <Button Content="联网读取好友" Command="{Binding RosterCommand}" />
                 <TextBox Text="{Binding Search}" PlaceholderText="筛选昵称或 UID" />
                 <ItemsControl ItemsSource="{Binding FilteredFriends}">
